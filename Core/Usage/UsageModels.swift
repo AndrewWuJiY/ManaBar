@@ -1,8 +1,42 @@
 import Foundation
 
+/// 顺序即展示顺序:Codex 永远在 Claude 前(项目规则),Cursor、Antigravity 跟在后面。
 enum UsageApp: String, Sendable, Codable, Hashable, CaseIterable {
     case codex
     case claude
+    /// 来自 Cursor 官方用量接口(按天按模型汇总,花费由 Cursor 返回)。
+    case cursor
+    /// 来自 Antigravity 本地对话记录(`~/.gemini/antigravity`),花费按价格表折算。
+    case antigravity
+
+    var displayName: String {
+        switch self {
+        case .codex: return "Codex"
+        case .claude: return "Claude Code"
+        case .cursor: return "Cursor"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
+    /// 明细表「服务」列等窄位置用。
+    var shortName: String {
+        switch self {
+        case .claude: return "Claude"
+        default: return displayName
+        }
+    }
+
+    var sortOrder: Int {
+        switch self {
+        case .codex: return 0
+        case .claude: return 1
+        case .cursor: return 2
+        case .antigravity: return 3
+        }
+    }
+
+    /// 花费是否按本地价格表折算。Cursor 的花费直接取接口返回值,不查价格表。
+    var usesLocalPricing: Bool { self != .cursor }
 }
 
 /// 单次 API 调用解析出的用量记录（内存中流转，不直接持久化）。
@@ -99,6 +133,13 @@ extension UsageBucket {
         try c.encode(cacheReadTokens, forKey: .cacheReadTokens)
         try c.encode(cacheCreationTokens, forKey: .cacheCreationTokens)
         try c.encode(costUSD.asPlainString, forKey: .costUSD)
+    }
+}
+
+extension UsageBucket {
+    /// 有可信花费:Cursor 由官方返回;其余服务要在价格表里查得到。查不到时界面显示「未定价」。
+    var isPriced: Bool {
+        !app.usesLocalPricing || Pricing.hasPrice(model: model)
     }
 }
 

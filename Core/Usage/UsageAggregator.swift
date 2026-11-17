@@ -50,6 +50,18 @@ final class UsageAggregator {
         }
     }
 
+    /// 整批替换某个服务在给定日期上的桶(Cursor 接口拉回、Antigravity 全量重扫用)。
+    /// 只动 `days` 里的日期,更早的历史保留。
+    func replace(app: UsageApp, days: Set<Date>, with entries: [UsageEntry]) {
+        buckets = buckets.filter { !($0.key.app == app && days.contains($0.key.day)) }
+        ingest(entries)
+    }
+
+    /// 某服务的全部桶,价格表重算时用来保住不靠价格表的数据(Cursor)。
+    func snapshot(app: UsageApp) -> [UsageBucket] {
+        buckets.values.filter { $0.app == app }
+    }
+
     func snapshot() -> [UsageBucket] {
         Array(buckets.values)
     }

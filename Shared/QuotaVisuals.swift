@@ -75,7 +75,7 @@ func quotaAdaptiveColor(
 struct ServiceTile: View {
     @Environment(\.colorScheme) private var colorScheme
 
-    /// 资源名,对应 Resources/Logos/ 下的 svg。
+    /// 资源名,对应 Resources/Logos/ 下的 svg(没有 svg 时找同名 png)。
     let logoName: String
     /// 备用字母(SVG 加载失败时显示)。
     let fallback: String
@@ -93,14 +93,17 @@ struct ServiceTile: View {
     private var isOpenAIBrand: Bool { logoName == "codex" }
     /// Cursor 用官方 2D 立方体:浅色黑底白标,深色白底黑标,避免深色里黑块消失。
     private var isCursorBrand: Bool { logoName == "cursor" }
+    /// Antigravity 用官方彩色渐变标:白底原色(同 Google 官方图标),不走模板着色。
+    /// 菜单栏仍用同轮廓的单色剪影 antigravity.png。
+    private var isAntigravityBrand: Bool { logoName == "antigravity" }
 
     private var background: Color {
-        if isOpenAIBrand { return .white }
+        if isOpenAIBrand || isAntigravityBrand { return .white }
         if isCursorBrand { return colorScheme == .dark ? .white : Color(red: 0.11, green: 0.11, blue: 0.12) }
         return tint
     }
     private var foreground: Color {
-        if isOpenAIBrand || (isCursorBrand && colorScheme == .dark) { return .black }
+        if isOpenAIBrand || isAntigravityBrand || (isCursorBrand && colorScheme == .dark) { return .black }
         return .white
     }
 
@@ -109,7 +112,7 @@ struct ServiceTile: View {
             .fill(background)
             .frame(width: size, height: size)
             .overlay {
-                if isOpenAIBrand || isCursorBrand {
+                if isOpenAIBrand || isCursorBrand || isAntigravityBrand {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5)
                 }
@@ -119,7 +122,13 @@ struct ServiceTile: View {
 
     @ViewBuilder
     private var logoView: some View {
-        if let nsImage = LogoCache.image(named: logoName) {
+        if isAntigravityBrand, let nsImage = LogoCache.image(named: "antigravity-color", template: false) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .renderingMode(.original)
+                .interpolation(.high)
+                .frame(width: logoSize, height: logoSize)
+        } else if let nsImage = LogoCache.image(named: logoName) {
             Image(nsImage: nsImage)
                 .resizable()
                 .renderingMode(.template)
@@ -136,13 +145,15 @@ struct ServiceTile: View {
 private enum LogoCache {
     private static let cache = NSCache<NSString, NSImage>()
 
-    static func image(named name: String) -> NSImage? {
-        if let cached = cache.object(forKey: name as NSString) { return cached }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "svg"),
+    static func image(named name: String, template: Bool = true) -> NSImage? {
+        let key = "\(name)|\(template)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "svg")
+                ?? Bundle.main.url(forResource: name, withExtension: "png"),
               let image = NSImage(contentsOf: url)
         else { return nil }
-        image.isTemplate = true
-        cache.setObject(image, forKey: name as NSString)
+        image.isTemplate = template
+        cache.setObject(image, forKey: key)
         return image
     }
 }

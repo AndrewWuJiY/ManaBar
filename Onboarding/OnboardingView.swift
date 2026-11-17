@@ -81,8 +81,8 @@ private struct WelcomeStep: View {
                 .kerning(-0.4)
 
             Text(tr(
-                "Track Codex, Claude Code, and Cursor quota right from your menu bar. We'll detect your accounts automatically.",
-                "在菜单栏即时查看 Codex、Claude Code 和 Cursor 的额度,我们将自动检测你的账号。"
+                "Track Codex, Claude Code, Cursor, and Antigravity quota right from your menu bar. We'll detect your accounts automatically.",
+                "在菜单栏即时查看 Codex、Claude Code、Cursor 和 Antigravity 的额度,我们将自动检测你的账号。"
             ))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -141,7 +141,7 @@ private struct DetectAccountsStep: View {
                 .font(.system(size: 18, weight: .bold))
                 .kerning(-0.3)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 DetectedAccountRow(
                     title: "Codex",
                     subtitle: "OpenAI",
@@ -175,7 +175,19 @@ private struct DetectAccountsStep: View {
                     fallback: "R",
                     isDetected: appState.cursorAccount != nil
                 )
+                DetectedAccountRow(
+                    title: "Antigravity",
+                    subtitle: "Gemini app",
+                    plan: appState.antigravityAccount?.planName,
+                    email: appState.antigravityAccount?.email,
+                    source: appState.antigravityHubRunning ? "~/.gemini/antigravity/daemon" : "—",
+                    tint: .antigravityAccent,
+                    logoName: "antigravity",
+                    fallback: "A",
+                    isDetected: appState.antigravityHubRunning
+                )
             }
+            // 四个账号行在 520pt 高的窗口里放得下的前提:行间距 8、行内上下 10。
             .padding(.top, 18)
 
             ReadOnlyInfoCard()
@@ -249,7 +261,7 @@ private struct DetectedAccountRow: View {
             Spacer()
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
         .ccPanel(cornerRadius: 12)
         .opacity(isDetected ? 1 : 0.6)
     }
@@ -330,15 +342,22 @@ private struct ConfigureStep: View {
             VStack(spacing: 14) {
                 ConfigureRow(title: "Show in menu bar",
                              chineseTitle: "菜单栏",
-                             subtitle: "Show Codex / Claude / Cursor percentage next to the menu bar icon.",
-                             chineseSubtitle: "在菜单栏图标旁显示百分比。Cursor 需先在设置里打开账号。") {
-                    HStack(spacing: 12) {
-                        Toggle("Codex", isOn: Binding(get: { settings.menuBarShowCodex }, set: { settings.menuBarShowCodex = $0 }))
-                            .toggleStyle(.switch)
-                        Toggle("Claude", isOn: Binding(get: { settings.menuBarShowClaude }, set: { settings.menuBarShowClaude = $0 }))
-                            .toggleStyle(.switch)
-                        Toggle("Cursor", isOn: Binding(get: { settings.menuBarShowCursor }, set: { settings.menuBarShowCursor = $0 }))
-                            .toggleStyle(.switch)
+                             subtitle: "Show Codex / Claude / Cursor / Antigravity percentage next to the menu bar icon.",
+                             chineseSubtitle: "在菜单栏图标旁显示百分比。Cursor、Antigravity 需先在设置里打开账号。") {
+                    // 四个开关一行放不下,排成 2×2。
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                        GridRow {
+                            Toggle("Codex", isOn: Binding(get: { settings.menuBarShowCodex }, set: { settings.menuBarShowCodex = $0 }))
+                                .toggleStyle(.switch)
+                            Toggle("Claude", isOn: Binding(get: { settings.menuBarShowClaude }, set: { settings.menuBarShowClaude = $0 }))
+                                .toggleStyle(.switch)
+                        }
+                        GridRow {
+                            Toggle("Cursor", isOn: Binding(get: { settings.menuBarShowCursor }, set: { settings.menuBarShowCursor = $0 }))
+                                .toggleStyle(.switch)
+                            Toggle("Antigravity", isOn: Binding(get: { settings.menuBarShowAntigravity }, set: { settings.menuBarShowAntigravity = $0 }))
+                                .toggleStyle(.switch)
+                        }
                     }
                 }
 

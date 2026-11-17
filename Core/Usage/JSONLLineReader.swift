@@ -51,9 +51,9 @@ enum JSONLLineReader {
     }
 }
 
-/// 递归列出某目录下后缀为 .jsonl 的文件。
+/// 递归列出某目录下后缀为 .jsonl 的文件。`includingZstd` 时连 `.jsonl.zst` 一起列。
 enum JSONLDirectoryEnumerator {
-    nonisolated static func files(at root: URL) -> [URL] {
+    nonisolated static func files(at root: URL, includingZstd: Bool = false) -> [URL] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
@@ -64,7 +64,8 @@ enum JSONLDirectoryEnumerator {
         }
         var result: [URL] = []
         for case let url as URL in it {
-            if url.pathExtension.lowercased() == "jsonl" {
+            let name = url.lastPathComponent.lowercased()
+            if url.pathExtension.lowercased() == "jsonl" || (includingZstd && name.hasSuffix(".jsonl.zst")) {
                 result.append(url)
             }
         }

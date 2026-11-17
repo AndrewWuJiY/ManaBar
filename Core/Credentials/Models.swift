@@ -29,6 +29,14 @@ struct CursorAccount: Sendable, Equatable {
     var accessToken: String?
 }
 
+/// Antigravity 账号信息。没有本地凭据可读:只来自 Gemini 桌面版本地服务的 GetUserStatus 响应,
+/// 每次拉额度时一并更新。email 仅内存使用,不打印 / 不写缓存。
+struct AntigravityAccount: Sendable, Equatable {
+    var email: String?
+    /// 如 "Google AI Pro"(userTier.name),缺失时回退 planInfo.planName。
+    var planName: String?
+}
+
 struct ClaudeAccount: Sendable, Equatable {
     var source: CredentialSource
     var email: String?

@@ -15,11 +15,12 @@ struct FloatingContentView: View {
         let showCodex = settings.effectiveFloatingShowCodex
         let showClaude = settings.effectiveFloatingShowClaude
         let showCursor = settings.effectiveFloatingShowCursor
+        let showAntigravity = settings.effectiveFloatingShowAntigravity
 
         VStack(alignment: .leading, spacing: 7) {
             // 无 5h 限制时(fiveHour 为 nil)回退显示周窗口:
             // 悬浮窗是常驻小组件,∞ 没有信息量,周耗量才有监控价值。
-            // Cursor 走账期剩余,见 QuotaSnapshot.monitoredWindow。
+            // Cursor 走账期剩余,Antigravity 走 Gemini 组,见 QuotaSnapshot.monitoredWindow。
             if showCodex {
                 FloatingRow(
                     logoName: "codex",
@@ -47,7 +48,16 @@ struct FloatingContentView: View {
                     showReset: settings.floatingShowReset
                 )
             }
-            if !showCodex && !showClaude && !showCursor {
+            if showAntigravity {
+                FloatingRow(
+                    logoName: "antigravity",
+                    fallback: "A",
+                    tint: .antigravityAccent,
+                    window: monitoredWindow(appState.antigravityQuota),
+                    showReset: settings.floatingShowReset
+                )
+            }
+            if !showCodex && !showClaude && !showCursor && !showAntigravity {
                 Text(tr("No services", "未启用"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -93,7 +103,7 @@ struct FloatingContentView: View {
         }
     }
 
-    /// 5h 优先、无 5h 限制时回退周窗口;Cursor 用账期。重置时间已过按无数据处理。
+    /// 5h 优先、无 5h 限制时回退周窗口;Cursor 用账期,Antigravity 用 Gemini 组。重置时间已过按无数据处理。
     private func monitoredWindow(_ snapshot: QuotaSnapshot?) -> QuotaWindow? {
         snapshot?.monitoredWindow()
     }

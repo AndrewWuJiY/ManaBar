@@ -23,9 +23,11 @@ struct QuotaEntry: TimelineEntry {
         let codex: QuotaWindow?
         let claude: QuotaWindow?
         let cursor: QuotaWindow?
+        let antigravity: QuotaWindow?
         let showCodex: Bool
         let showClaude: Bool
         let showCursor: Bool
+        let showAntigravity: Bool
     }
 }
 
@@ -99,9 +101,11 @@ struct Provider: TimelineProvider {
                 codex: monitoredWindow(of: cache.codex),
                 claude: monitoredWindow(of: cache.claude),
                 cursor: monitoredWindow(of: cache.cursor),
+                antigravity: monitoredWindow(of: cache.antigravity),
                 showCodex: state.showCodex,
                 showClaude: state.showClaude,
-                showCursor: state.showCursor
+                showCursor: state.showCursor,
+                showAntigravity: state.showAntigravity
             )
         )
     }
@@ -112,7 +116,7 @@ struct Provider: TimelineProvider {
     /// 时可选链末端本身已是 Optional,`??` 的右侧永远取不到,Codex 这类没有 5h 限制的服务会显示 --%。
     private static func monitoredWindow(of record: QuotaCacheRecord?) -> QuotaWindow? {
         guard let snapshot = record?.snapshot else { return nil }
-        // 重置时间已过的窗口按无数据处理。Cursor 取账期,其余 5h 优先。
+        // 重置时间已过的窗口按无数据处理。Cursor 取账期,Antigravity 取 Gemini 组,其余 5h 优先。
         return snapshot.monitoredWindow()
     }
 }
@@ -142,12 +146,12 @@ struct ManaBarWidgetEntryView: View {
     }
 
     private func rows(_ payload: QuotaEntry.Payload) -> some View {
-        let visible = [payload.showCodex, payload.showClaude, payload.showCursor].filter { $0 }.count
+        let visible = [payload.showCodex, payload.showClaude, payload.showCursor, payload.showAntigravity].filter { $0 }.count
         let compact = visible >= 3
         let gap: CGFloat = compact ? 6 : 14
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
-            // Codex、Claude、Cursor 依次排列。三行同时打开时略微收紧,medium 小组件才放得下。
+            // Codex、Claude、Cursor、Antigravity 依次排列。三行及以上时收紧,medium 小组件才放得下。
             if payload.showCodex {
                 QuotaRow(
                     logoName: "codex",
@@ -159,7 +163,7 @@ struct ManaBarWidgetEntryView: View {
                     compact: compact
                 )
             }
-            if payload.showCodex && (payload.showClaude || payload.showCursor) {
+            if payload.showCodex && (payload.showClaude || payload.showCursor || payload.showAntigravity) {
                 Spacer(minLength: gap)
             }
             if payload.showClaude {
@@ -173,7 +177,7 @@ struct ManaBarWidgetEntryView: View {
                     compact: compact
                 )
             }
-            if payload.showClaude && payload.showCursor {
+            if payload.showClaude && (payload.showCursor || payload.showAntigravity) {
                 Spacer(minLength: gap)
             }
             if payload.showCursor {
@@ -183,6 +187,20 @@ struct ManaBarWidgetEntryView: View {
                     name: "Cursor",
                     tint: .cursorAccent,
                     window: payload.cursor,
+                    now: entry.date,
+                    compact: compact
+                )
+            }
+            if payload.showCursor && payload.showAntigravity {
+                Spacer(minLength: gap)
+            }
+            if payload.showAntigravity {
+                QuotaRow(
+                    logoName: "antigravity",
+                    fallback: "A",
+                    name: "Antigravity",
+                    tint: .antigravityAccent,
+                    window: payload.antigravity,
                     now: entry.date,
                     compact: compact
                 )
@@ -324,8 +342,8 @@ struct ManaBarWidget: Widget {
                 .widgetURL(URL(string: "manabar://stats"))
         }
         .configurationDisplayName("ManaBar")
-        .description("Codex、Claude Code 与 Cursor 的剩余额度")
-        // 只做 medium。三行时关掉系统内容边距,否则 Cursor 会被裁掉。
+        .description("Codex、Claude Code、Cursor 与 Antigravity 的剩余额度")
+        // 只做 medium。三行及以上时关掉系统内容边距,否则最后一行会被裁掉。
         .supportedFamilies([.systemMedium])
         .contentMarginsDisabled()
     }

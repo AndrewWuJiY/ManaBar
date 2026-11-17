@@ -16,6 +16,8 @@
 		49C1B151000000000002AABB /* codex.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B140000000000001AAAA /* codex.svg */; };
 		49C1B152000000000002AABB /* claude.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B141000000000001AAAA /* claude.svg */; };
 		49C1B143000000000002AABB /* cursor.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B143000000000001AAAA /* cursor.svg */; };
+		49C1B144000000000002AABB /* antigravity.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B144000000000001AAAA /* antigravity.png */; };
+		49C1B145000000000002AABB /* antigravity-color.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B145000000000001AAAA /* antigravity-color.png */; };
 		446F37F63053F92200E0F752 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 446F37F33053F92200E0F752 /* WidgetSharedState.swift */; };
 		446F38013053F97D00E0F752 /* QuotaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B120000000000001AAAA /* QuotaModels.swift */; };
 		446F38023053F99500E0F752 /* QuotaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B106000000000001AAAA /* QuotaCache.swift */; };
@@ -40,6 +42,7 @@
 		49C1B122000000000001AABB /* CodexQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B122000000000001AAAA /* CodexQuotaClient.swift */; };
 		49C1B123000000000001AABB /* ClaudeQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B123000000000001AAAA /* ClaudeQuotaClient.swift */; };
 		49C1B128000000000001AABB /* CursorQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B128000000000001AAAA /* CursorQuotaClient.swift */; };
+		49C1B129000000000001AABB /* AntigravityQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B129000000000001AAAA /* AntigravityQuotaClient.swift */; };
 		49C1B124000000000001AABB /* ClaudeCLIFallbackQuotaClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B124000000000001AAAA /* ClaudeCLIFallbackQuotaClient.swift */; };
 		49C1B125000000000001AABB /* ClaudeTokenRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B125000000000001AAAA /* ClaudeTokenRefresher.swift */; };
 		49C1B126000000000001AABB /* ServiceStatusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B126000000000001AAAA /* ServiceStatusClient.swift */; };
@@ -50,11 +53,17 @@
 		49C1B140000000000001AABB /* codex.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B140000000000001AAAA /* codex.svg */; };
 		49C1B141000000000001AABB /* claude.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B141000000000001AAAA /* claude.svg */; };
 		49C1B143000000000001AABB /* cursor.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B143000000000001AAAA /* cursor.svg */; };
+		49C1B144000000000001AABB /* antigravity.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B144000000000001AAAA /* antigravity.png */; };
+		49C1B145000000000001AABB /* antigravity-color.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B145000000000001AAAA /* antigravity-color.png */; };
 		49C1B150000000000001AABB /* UsageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B150000000000001AAAA /* UsageModels.swift */; };
 		49C1B151000000000001AABB /* Pricing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B151000000000001AAAA /* Pricing.swift */; };
 		49C1B152000000000001AABB /* JSONLLineReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B152000000000001AAAA /* JSONLLineReader.swift */; };
 		49C1B153000000000001AABB /* ClaudeJSONLScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B153000000000001AAAA /* ClaudeJSONLScanner.swift */; };
 		49C1B154000000000001AABB /* CodexJSONLScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B154000000000001AAAA /* CodexJSONLScanner.swift */; };
+		49C1B1A0000000000001AABB /* AntigravityUsageScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B1A0000000000001AAAA /* AntigravityUsageScanner.swift */; };
+		49C1B1A1000000000001AABB /* CursorUsageClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B1A1000000000001AAAA /* CursorUsageClient.swift */; };
+		49C1B157000000000001AABB /* zstddeclib.c in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B157000000000001AAAA /* zstddeclib.c */; settings = {COMPILER_FLAGS = "-w -O2"; }; };
+		49C1B158000000000001AABB /* zstd_jsonl.c in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B158000000000001AAAA /* zstd_jsonl.c */; };
 		49C1B155000000000001AABB /* UsageAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B155000000000001AAAA /* UsageAggregator.swift */; };
 		49C1B156000000000001AABB /* UsageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B156000000000001AAAA /* UsageService.swift */; };
 		49C1B161000000000001AABB /* MainWindowRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B161000000000001AAAA /* MainWindowRootView.swift */; };
@@ -126,6 +135,7 @@
 		49C1B122000000000001AAAA /* CodexQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexQuotaClient.swift; sourceTree = "<group>"; };
 		49C1B123000000000001AAAA /* ClaudeQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeQuotaClient.swift; sourceTree = "<group>"; };
 		49C1B128000000000001AAAA /* CursorQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorQuotaClient.swift; sourceTree = "<group>"; };
+		49C1B129000000000001AAAA /* AntigravityQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityQuotaClient.swift; sourceTree = "<group>"; };
 		49C1B124000000000001AAAA /* ClaudeCLIFallbackQuotaClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCLIFallbackQuotaClient.swift; sourceTree = "<group>"; };
 		49C1B125000000000001AAAA /* ClaudeTokenRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeTokenRefresher.swift; sourceTree = "<group>"; };
 		49C1B126000000000001AAAA /* ServiceStatusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceStatusClient.swift; sourceTree = "<group>"; };
@@ -136,11 +146,18 @@
 		49C1B140000000000001AAAA /* codex.svg */ = {isa = PBXFileReference; lastKnownFileType = text; path = codex.svg; sourceTree = "<group>"; };
 		49C1B141000000000001AAAA /* claude.svg */ = {isa = PBXFileReference; lastKnownFileType = text; path = claude.svg; sourceTree = "<group>"; };
 		49C1B143000000000001AAAA /* cursor.svg */ = {isa = PBXFileReference; lastKnownFileType = text; path = cursor.svg; sourceTree = "<group>"; };
+		49C1B144000000000001AAAA /* antigravity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = antigravity.png; sourceTree = "<group>"; };
+		49C1B145000000000001AAAA /* antigravity-color.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "antigravity-color.png"; sourceTree = "<group>"; };
 		49C1B150000000000001AAAA /* UsageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageModels.swift; sourceTree = "<group>"; };
 		49C1B151000000000001AAAA /* Pricing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pricing.swift; sourceTree = "<group>"; };
 		49C1B152000000000001AAAA /* JSONLLineReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONLLineReader.swift; sourceTree = "<group>"; };
 		49C1B153000000000001AAAA /* ClaudeJSONLScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeJSONLScanner.swift; sourceTree = "<group>"; };
 		49C1B154000000000001AAAA /* CodexJSONLScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexJSONLScanner.swift; sourceTree = "<group>"; };
+		49C1B1A0000000000001AAAA /* AntigravityUsageScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityUsageScanner.swift; sourceTree = "<group>"; };
+		49C1B1A1000000000001AAAA /* CursorUsageClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorUsageClient.swift; sourceTree = "<group>"; };
+		49C1B157000000000001AAAA /* zstddeclib.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstddeclib.c; sourceTree = "<group>"; };
+		49C1B158000000000001AAAA /* zstd_jsonl.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = zstd_jsonl.c; sourceTree = "<group>"; };
+		49C1B159000000000001AAAA /* zstd_jsonl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = zstd_jsonl.h; sourceTree = "<group>"; };
 		49C1B155000000000001AAAA /* UsageAggregator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageAggregator.swift; sourceTree = "<group>"; };
 		49C1B156000000000001AAAA /* UsageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageService.swift; sourceTree = "<group>"; };
 		49C1B161000000000001AAAA /* MainWindowRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowRootView.swift; sourceTree = "<group>"; };
@@ -331,6 +348,7 @@
 				49C1B122000000000001AAAA /* CodexQuotaClient.swift */,
 				49C1B123000000000001AAAA /* ClaudeQuotaClient.swift */,
 				49C1B128000000000001AAAA /* CursorQuotaClient.swift */,
+				49C1B129000000000001AAAA /* AntigravityQuotaClient.swift */,
 				49C1B124000000000001AAAA /* ClaudeCLIFallbackQuotaClient.swift */,
 				49C1B125000000000001AAAA /* ClaudeTokenRefresher.swift */,
 				49C1B126000000000001AAAA /* ServiceStatusClient.swift */,
@@ -345,8 +363,20 @@
 				49C1B140000000000001AAAA /* codex.svg */,
 				49C1B141000000000001AAAA /* claude.svg */,
 				49C1B143000000000001AAAA /* cursor.svg */,
+				49C1B144000000000001AAAA /* antigravity.png */,
+				49C1B145000000000001AAAA /* antigravity-color.png */,
 			);
 			path = Logos;
+			sourceTree = "<group>";
+		};
+		49C1B15E000000000001AAAA /* Vendor */ = {
+			isa = PBXGroup;
+			children = (
+				49C1B157000000000001AAAA /* zstddeclib.c */,
+				49C1B158000000000001AAAA /* zstd_jsonl.c */,
+				49C1B159000000000001AAAA /* zstd_jsonl.h */,
+			);
+			path = Vendor;
 			sourceTree = "<group>";
 		};
 		49C1B15F000000000001AAAA /* Usage */ = {
@@ -357,6 +387,9 @@
 				49C1B152000000000001AAAA /* JSONLLineReader.swift */,
 				49C1B153000000000001AAAA /* ClaudeJSONLScanner.swift */,
 				49C1B154000000000001AAAA /* CodexJSONLScanner.swift */,
+				49C1B1A0000000000001AAAA /* AntigravityUsageScanner.swift */,
+				49C1B1A1000000000001AAAA /* CursorUsageClient.swift */,
+				49C1B15E000000000001AAAA /* Vendor */,
 				49C1B155000000000001AAAA /* UsageAggregator.swift */,
 				49C1B156000000000001AAAA /* UsageService.swift */,
 			);
@@ -506,6 +539,8 @@
 				49C1B151000000000002AABB /* codex.svg in Resources */,
 				49C1B152000000000002AABB /* claude.svg in Resources */,
 				49C1B143000000000002AABB /* cursor.svg in Resources */,
+				49C1B144000000000002AABB /* antigravity.png in Resources */,
+				49C1B145000000000002AABB /* antigravity-color.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -517,6 +552,8 @@
 				49C1B140000000000001AABB /* codex.svg in Resources */,
 				49C1B141000000000001AABB /* claude.svg in Resources */,
 				49C1B143000000000001AABB /* cursor.svg in Resources */,
+				49C1B144000000000001AABB /* antigravity.png in Resources */,
+				49C1B145000000000001AABB /* antigravity-color.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -579,6 +616,7 @@
 				49C1B122000000000001AABB /* CodexQuotaClient.swift in Sources */,
 				49C1B123000000000001AABB /* ClaudeQuotaClient.swift in Sources */,
 				49C1B128000000000001AABB /* CursorQuotaClient.swift in Sources */,
+				49C1B129000000000001AABB /* AntigravityQuotaClient.swift in Sources */,
 				49C1B124000000000001AABB /* ClaudeCLIFallbackQuotaClient.swift in Sources */,
 				49C1B125000000000001AABB /* ClaudeTokenRefresher.swift in Sources */,
 				49C1B126000000000001AABB /* ServiceStatusClient.swift in Sources */,
@@ -594,6 +632,10 @@
 				49C1B152000000000001AABB /* JSONLLineReader.swift in Sources */,
 				49C1B153000000000001AABB /* ClaudeJSONLScanner.swift in Sources */,
 				49C1B154000000000001AABB /* CodexJSONLScanner.swift in Sources */,
+				49C1B1A0000000000001AABB /* AntigravityUsageScanner.swift in Sources */,
+				49C1B1A1000000000001AABB /* CursorUsageClient.swift in Sources */,
+				49C1B157000000000001AABB /* zstddeclib.c in Sources */,
+				49C1B158000000000001AABB /* zstd_jsonl.c in Sources */,
 				49C1B155000000000001AABB /* UsageAggregator.swift in Sources */,
 				49C1B156000000000001AABB /* UsageService.swift in Sources */,
 				49C1B161000000000001AABB /* MainWindowRootView.swift in Sources */,
@@ -829,6 +871,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = Core/Usage/Vendor/zstd_jsonl.h;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -862,6 +905,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = Core/Usage/Vendor/zstd_jsonl.h;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 			};

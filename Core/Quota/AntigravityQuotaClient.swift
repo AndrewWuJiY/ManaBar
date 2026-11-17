@@ -1,0 +1,356 @@
+import Darwin
+import Foundation
+
+/// Antigravity 模型额度。数据来自 Gemini 桌面版在本机拉起的 Antigravity hub(`agy --hub`):
+/// hub 启动时把端口和 CSRF token 写进 `~/.gemini/antigravity/daemon/hub_<port>.json`,
+/// ManaBar 读这个文件,再调本机 `LanguageServerService/GetUserStatus`(只读)。
+///
+/// - 不读 Google OAuth token、不碰钥匙串,也不访问外网。
+/// - hub 只在 Gemini 桌面版的 Antigravity 模式打开时运行(点「退出 Antigravity」会结束它)。
+///   hub 不在时返回 `.localServiceUnavailable`,由调用方保留上一份快照。
+/// - 接口未公开,字段缺失时给出明确错误,不把空响应当成 0%。
+///
+/// 额度按模型分组(Gemini 组、3P 组),每组同时有 5 小时和周两个窗口。
+/// - `GetUserStatus` 只带每个模型的 5 小时窗口(remainingFraction + resetTime),还有邮箱和套餐。
+/// - `RetrieveUserQuotaSummary` 带完整的「组 → 额度桶」,每个桶有窗口、剩余比例和重置时间,
+///   与 Antigravity CLI `/quota` 看到的一致。拉到了就用它覆盖 5 小时并补上周额度;拉不到只显示 5 小时。
+/// Gemini 组:`fiveHour` / `weekly`;3P 组(Claude / GPT-OSS 等):`otherModels` / `otherModelsWeekly`。
+/// 订阅不包含的模型(如 Pro 下的 Gemini 4 系列)是 `disabled` + 空 quotaInfo,直接跳过。
+enum AntigravityQuotaClient {
+    struct FetchResult: Sendable {
+        var snapshot: QuotaSnapshot
+        var account: AntigravityAccount
+    }
+
+    nonisolated static let rpcPath = "exa.language_server_pb.LanguageServerService/GetUserStatus"
+    nonisolated static let summaryPath = "exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+    nonisolated static let windowSeconds = 5 * 3600
+    nonisolated static let weeklyWindowSeconds = 7 * 86400
+    nonisolated static let requestMetadata = #"{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}"#
+
+    nonisolated static func fetch() async -> Result<FetchResult, QuotaError> {
+        guard let hub = AntigravityHub.discover() else {
+            return .failure(.localServiceUnavailable)
+        }
+        guard let url = URL(string: "http://127.0.0.1:\(hub.httpPort)/\(rpcPath)") else {
+            return .failure(.localServiceUnavailable)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 8
+        req.httpBody = Data(#"{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}"#.utf8)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+        req.setValue(hub.csrfToken, forHTTPHeaderField: "X-Codeium-Csrf-Token")
+
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: req) }
+        catch {
+            // 发现文件还在但端口已不监听(hub 刚退出、pid 被复用):按本地服务不可用处理。
+            let unreachable: [URLError.Code] = [.cannotConnectToHost, .networkConnectionLost, .timedOut]
+            if let urlError = error as? URLError, unreachable.contains(urlError.code) {
+                return .failure(.localServiceUnavailable)
+            }
+            return .failure(.transport("\(error)"))
+        }
+        guard let http = resp as? HTTPURLResponse else {
+            return .failure(.transport("non-http"))
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? ""
+            let oneLine = msg.replacingOccurrences(of: "\n", with: " ")
+            let clipped = oneLine.count > 180 ? String(oneLine.prefix(180)) : oneLine
+            return .failure(.http(http.statusCode, clipped))
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .failure(.decode("not json object"))
+        }
+        let parsed = parse(root: root)
+        guard case .success(var result) = parsed else { return parsed }
+        // 周额度:另一个接口。失败只记日志,保留 GetUserStatus 的 5 小时数据。
+        switch await fetchSummary(hub: hub) {
+        case .success(let summaryRoot):
+            if let summary = parseSummary(root: summaryRoot) {
+                result.snapshot = apply(summary, to: result.snapshot)
+            } else {
+                print("[Antigravity 额度] 周额度解析不到 quota summary unparsed, keys=\(summaryRoot.keys.sorted())")
+            }
+        case .failure(let err):
+            print("[Antigravity 额度] 周额度拉取失败 quota summary failed: \(err.description)")
+        }
+        return .success(result)
+    }
+
+    nonisolated private static func fetchSummary(hub: AntigravityHub) async -> Result<[String: Any], QuotaError> {
+        guard let url = URL(string: "http://127.0.0.1:\(hub.httpPort)/\(summaryPath)") else {
+            return .failure(.localServiceUnavailable)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.httpBody = Data(#"{"metadata":\#(requestMetadata),"forceRefresh":false}"#.utf8)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
+        req.setValue(hub.csrfToken, forHTTPHeaderField: "X-Codeium-Csrf-Token")
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: req) }
+        catch { return .failure(.transport("\(error)")) }
+        guard let http = resp as? HTTPURLResponse else { return .failure(.transport("non-http")) }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? ""
+            let oneLine = msg.replacingOccurrences(of: "\n", with: " ")
+            return .failure(.http(http.statusCode, oneLine.count > 180 ? String(oneLine.prefix(180)) : oneLine))
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .failure(.decode("not json object"))
+        }
+        return .success(root)
+    }
+
+    // MARK: - Quota summary(5 小时 + 周)
+
+    nonisolated struct GroupWindows: Sendable, Equatable {
+        var fiveHour: QuotaWindow?
+        var weekly: QuotaWindow?
+    }
+
+    nonisolated struct Summary: Sendable, Equatable {
+        var gemini = GroupWindows()
+        var thirdParty = GroupWindows()
+    }
+
+    /// 响应形如 `{response: {groups: [{displayName, buckets: [{bucketId, displayName, window,
+    /// remainingFraction, resetTime, disabled}]}]}}`。外层包装和字段名都按宽松方式找。
+    nonisolated static func parseSummary(root: [String: Any], now: Date = Date()) -> Summary? {
+        guard let groups = findGroups(root), !groups.isEmpty else { return nil }
+        var summary = Summary()
+        var found = false
+        for group in groups {
+            let groupName = [group["displayName"], group["display_name"], group["description"]]
+                .compactMap { $0 as? String }
+                .joined(separator: " ")
+                .lowercased()
+            let isGemini = groupName.contains("gemini")
+            let buckets = (group["buckets"] as? [[String: Any]]) ?? []
+            for bucket in buckets {
+                if (bucket["disabled"] as? Bool) == true { continue }
+                guard let (kind, window) = summaryWindow(bucket, now: now) else { continue }
+                found = true
+                var target = isGemini ? summary.gemini : summary.thirdParty
+                switch kind {
+                case .fiveHour: target.fiveHour = tighter(target.fiveHour, window)
+                case .weekly: target.weekly = tighter(target.weekly, window)
+                }
+                if isGemini { summary.gemini = target } else { summary.thirdParty = target }
+            }
+        }
+        return found ? summary : nil
+    }
+
+    nonisolated private static func findGroups(_ root: [String: Any]) -> [[String: Any]]? {
+        if let groups = root["groups"] as? [[String: Any]] { return groups }
+        for key in ["response", "quotaSummary", "quota_summary", "summary"] {
+            if let inner = root[key] as? [String: Any], let groups = findGroups(inner) { return groups }
+        }
+        return nil
+    }
+
+    nonisolated private enum WindowKind { case fiveHour, weekly }
+
+    nonisolated private static func summaryWindow(_ bucket: [String: Any], now: Date) -> (WindowKind, QuotaWindow)? {
+        let resetsAt = date(bucket["resetTime"] ?? bucket["reset_time"])
+        let rawFraction = doubleValue(bucket["remainingFraction"] ?? bucket["remaining_fraction"])
+        guard resetsAt != nil || rawFraction != nil else { return nil }
+        // proto3 省略零值:有重置时间没有剩余比例 = 已用完。
+        let fraction = rawFraction ?? 0
+
+        let text = ["window", "displayName", "display_name", "bucketId", "bucket_id", "refreshWindowLabel"]
+            .compactMap { bucket[$0] as? String }
+            .joined(separator: " ")
+            .lowercased()
+        let kind: WindowKind
+        if let seconds = durationSeconds(bucket["window"]) {
+            kind = seconds >= 86400 ? .weekly : .fiveHour
+        } else if text.contains("week") || text.contains("7d") || text.contains("7 d") || text.contains("168") {
+            kind = .weekly
+        } else if text.contains("5h") || text.contains("5 h") || text.contains("five") || text.contains("hour") {
+            kind = .fiveHour
+        } else if let resetsAt {
+            kind = resetsAt.timeIntervalSince(now) > 6 * 3600 ? .weekly : .fiveHour
+        } else {
+            return nil
+        }
+        let window = QuotaWindow(
+            usedPercent: clamp((1 - fraction) * 100),
+            resetsAt: resetsAt,
+            windowSeconds: kind == .weekly ? weeklyWindowSeconds : windowSeconds
+        )
+        return (kind, window)
+    }
+
+    /// protobuf Duration 的 JSON 形式 "18000s",或 `{seconds: 18000}`。
+    nonisolated private static func durationSeconds(_ value: Any?) -> Double? {
+        if let s = value as? String, s.hasSuffix("s"), let n = Double(s.dropLast()) { return n }
+        if let obj = value as? [String: Any] { return doubleValue(obj["seconds"]) }
+        return nil
+    }
+
+    nonisolated private static func tighter(_ a: QuotaWindow?, _ b: QuotaWindow) -> QuotaWindow {
+        guard let a else { return b }
+        return a.usedPercent >= b.usedPercent ? a : b
+    }
+
+    nonisolated static func apply(_ summary: Summary, to snapshot: QuotaSnapshot) -> QuotaSnapshot {
+        var next = snapshot
+        if let w = summary.gemini.fiveHour { next.fiveHour = w }
+        if let w = summary.gemini.weekly { next.weekly = w }
+        if let w = summary.thirdParty.fiveHour { next.otherModels = w }
+        if let w = summary.thirdParty.weekly { next.otherModelsWeekly = w }
+        return next
+    }
+
+    nonisolated static func parse(root: [String: Any], now: Date = Date()) -> Result<FetchResult, QuotaError> {
+        guard let status = root["userStatus"] as? [String: Any] else {
+            return .failure(.unsupported("Antigravity 没有返回账号状态,确认已在 Gemini 桌面版登录"))
+        }
+
+        let configs = ((status["cascadeModelConfigData"] as? [String: Any])?["clientModelConfigs"] as? [[String: Any]]) ?? []
+        var gemini: [QuotaWindow] = []
+        var others: [QuotaWindow] = []
+        var otherFamilies: [String] = []
+        for config in configs {
+            // 订阅不包含的模型(如 Pro 下的 Gemini 4 系列)带 `disabled: true` 和空的 `quotaInfo: {}`,
+            // 不能当成「已用完」,否则会把 Gemini 组拉成 0%。
+            if (config["disabled"] as? Bool) == true { continue }
+            guard let quota = config["quotaInfo"] as? [String: Any] else { continue }
+            let resetsAt = date(quota["resetTime"])
+            let rawFraction = doubleValue(quota["remainingFraction"])
+            guard resetsAt != nil || rawFraction != nil else { continue }
+            let label = (config["label"] as? String) ?? ""
+            // proto3 JSON 会省略零值:有 resetTime 但没有 remainingFraction 表示已用完。
+            let fraction = rawFraction ?? 0
+            let window = QuotaWindow(
+                usedPercent: clamp((1 - fraction) * 100),
+                resetsAt: resetsAt,
+                windowSeconds: windowSeconds
+            )
+            if label.lowercased().hasPrefix("gemini") {
+                gemini.append(window)
+            } else {
+                others.append(window)
+                if let family = modelFamily(label), !otherFamilies.contains(family) {
+                    otherFamilies.append(family)
+                }
+            }
+        }
+
+        guard !gemini.isEmpty || !others.isEmpty else {
+            return .failure(.unsupported("Antigravity 没有返回模型额度"))
+        }
+
+        let tier = status["userTier"] as? [String: Any]
+        let planInfo = (status["planStatus"] as? [String: Any])?["planInfo"] as? [String: Any]
+        let planName = nonEmpty(tier?["name"] as? String) ?? nonEmpty(planInfo?["planName"] as? String)
+        let account = AntigravityAccount(
+            email: nonEmpty(status["email"] as? String),
+            planName: planName
+        )
+        let snapshot = QuotaSnapshot(
+            app: .antigravity,
+            fiveHour: tightest(gemini),
+            weekly: nil,
+            weeklyOpus: nil,
+            weeklySonnet: nil,
+            planType: planName,
+            fetchedAt: now,
+            otherModels: tightest(others),
+            otherModelsLabel: otherFamilies.isEmpty ? nil : otherFamilies.joined(separator: " · ")
+        )
+        return .success(FetchResult(snapshot: snapshot, account: account))
+    }
+
+    /// "Claude Sonnet 4.6 (Thinking)" → "Claude","GPT-OSS 120B (Medium)" → "GPT-OSS"。
+    nonisolated static func modelFamily(_ label: String) -> String? {
+        let first = label.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty ? nil : first
+    }
+
+    /// 同组模型通常共用一份额度;若不一致,取剩余最少的那个,避免高估。
+    nonisolated private static func tightest(_ windows: [QuotaWindow]) -> QuotaWindow? {
+        windows.max { $0.usedPercent < $1.usedPercent }
+    }
+
+    nonisolated private static func doubleValue(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    nonisolated private static func date(_ value: Any?) -> Date? {
+        guard let raw = value as? String, !raw.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = formatter.date(from: raw) { return d }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
+    }
+
+    nonisolated private static func clamp(_ value: Double) -> Double {
+        max(0, min(100, value))
+    }
+
+    nonisolated private static func nonEmpty(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
+}
+
+/// Gemini 桌面版拉起的 Antigravity hub 的发现文件。
+/// 形如 `{"pid":17954,"httpsPort":63204,"httpPort":63199,"lsVersion":"2.29.0","csrfToken":"…"}`。
+/// csrfToken 仅内存使用,不打印、不持久化。
+struct AntigravityHub: Sendable {
+    var pid: Int32
+    var httpPort: Int
+    var csrfToken: String
+
+    nonisolated static func daemonDirectory() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity/daemon", isDirectory: true)
+    }
+
+    /// 本机是否有正在运行的 hub。设置页 / 引导页据此显示「已连接」。
+    nonisolated static func isRunning() -> Bool {
+        discover() != nil
+    }
+
+    /// 取进程仍存活、修改时间最新的那份发现文件。旧 hub 退出后文件可能残留,按 pid 过滤。
+    nonisolated static func discover() -> AntigravityHub? {
+        let fm = FileManager.default
+        let dir = daemonDirectory()
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return nil }
+        var candidates: [(hub: AntigravityHub, modified: Date)] = []
+        for name in names where name.hasPrefix("hub_") && name.hasSuffix(".json") {
+            let url = dir.appendingPathComponent(name, isDirectory: false)
+            guard let data = try? Data(contentsOf: url),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let pid = (obj["pid"] as? NSNumber)?.int32Value,
+                  let port = (obj["httpPort"] as? NSNumber)?.intValue,
+                  let token = obj["csrfToken"] as? String, !token.isEmpty,
+                  port > 0, isAlive(pid: pid)
+            else { continue }
+            let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            candidates.append((AntigravityHub(pid: pid, httpPort: port, csrfToken: token), modified))
+        }
+        return candidates.max { $0.modified < $1.modified }?.hub
+    }
+
+    nonisolated private static func isAlive(pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        if kill(pid, 0) == 0 { return true }
+        return errno == EPERM
+    }
+}

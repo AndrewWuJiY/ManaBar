@@ -112,6 +112,22 @@ enum StatsServiceFilter: Hashable, CaseIterable {
     case codex
     case claude
     case cursor
+    case antigravity
+
+    /// 是否参与「本地用量」花费统计。四个服务现在都有用量来源:
+    /// Codex / Claude 本机日志,Cursor 官方用量接口,Antigravity 本机对话记录。
+    var hasLocalUsage: Bool { usageApp != nil || self == .all }
+
+    /// 对应的用量服务;`.all` 没有。
+    var usageApp: UsageApp? {
+        switch self {
+        case .all: return nil
+        case .codex: return .codex
+        case .claude: return .claude
+        case .cursor: return .cursor
+        case .antigravity: return .antigravity
+        }
+    }
 
     var englishLabel: String {
         switch self {
@@ -119,6 +135,7 @@ enum StatsServiceFilter: Hashable, CaseIterable {
         case .codex: return "Codex"
         case .claude: return "Claude Code"
         case .cursor: return "Cursor"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -128,6 +145,7 @@ enum StatsServiceFilter: Hashable, CaseIterable {
         case .codex: return "Codex"
         case .claude: return "Claude Code"
         case .cursor: return "Cursor"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -137,6 +155,7 @@ enum StatsServiceFilter: Hashable, CaseIterable {
         case .codex: return .codexAccent
         case .claude: return .claudeAccent
         case .cursor: return .cursorAccent
+        case .antigravity: return .antigravityAccent
         }
     }
 }
@@ -206,6 +225,9 @@ struct StatsView: View {
         .onChange(of: settings.showCursor) { _, on in
             if !on, serviceFilter == .cursor { serviceFilter = .all }
         }
+        .onChange(of: settings.showAntigravity) { _, on in
+            if !on, serviceFilter == .antigravity { serviceFilter = .all }
+        }
     }
 
     @ViewBuilder
@@ -228,7 +250,7 @@ struct StatsView: View {
             } else {
                 quotaSection
                 if spendApps.isEmpty {
-                    cursorSpendEmpty
+                    noLocalUsageNote
                 } else {
                     usageSection
                 }
@@ -245,8 +267,10 @@ struct StatsView: View {
                 placeholderHeight(220, message: tr("No accounts", "暂无账号"))
                     .ccPanel(cornerRadius: 12)
             } else {
-                ForEach(timelineSections) { section in
-                    QuotaTimelineAccountPanel(section: section)
+                let sections = timelineSections
+                let sharedDomain = QuotaTimelineSection.sharedDomain(sections)
+                ForEach(sections) { section in
+                    QuotaTimelineAccountPanel(section: section, xDomain: sharedDomain)
                 }
                 if showsCursorHistoryNote {
                     cursorHistoryNote
@@ -260,12 +284,12 @@ struct StatsView: View {
 
     private var breakdownContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if serviceFilter == .cursor {
+            if !serviceFilter.hasLocalUsage {
                 placeholderHeight(
                     220,
                     message: tr(
-                        "Cursor has no local session logs",
-                        "Cursor 没有本地会话日志，花费明细只来自 Codex 和 Claude Code"
+                        "\(serviceFilter.englishLabel) has no usage records",
+                        "\(serviceFilter.chineseLabel) 暂无用量记录"
                     )
                 )
                 .ccPanel(cornerRadius: 12)
@@ -358,8 +382,8 @@ struct StatsView: View {
                 .frame(width: 92, alignment: .leading)
 
             HStack(spacing: 5) {
-                ServiceMark(color: bucket.app == .codex ? .codexAccent : .claudeAccent, size: 7)
-                Text(bucket.app == .codex ? "Codex" : "Claude")
+                ServiceMark(color: bucket.app.tint, size: 7)
+                Text(bucket.app.shortName)
                     .font(.system(size: 11.5))
                 Spacer(minLength: 0)
             }
@@ -377,7 +401,7 @@ struct StatsView: View {
             breakdownTokenCell(bucket.outputTokens, width: 72)
             breakdownTokenCell(bucket.breakdownTotalTokens, width: 84)
 
-            let priced = Pricing.hasPrice(model: bucket.model)
+            let priced = bucket.isPriced
             Text(priced ? StatsFormatter.cost(bucket.costUSD) : StatsFormatter.unpriced)
                 .font(.system(size: 11.5, weight: priced ? .semibold : .regular, design: priced ? .monospaced : .default))
                 .foregroundStyle(priced ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
@@ -450,9 +474,9 @@ struct StatsView: View {
         return sorted.map { BreakdownRow(bucket: $0) }
     }
 
-    /// Codex 永远排在 Claude 前(项目规则)。
+    /// Codex 永远排在 Claude 前(项目规则),Cursor、Antigravity 在后。
     private func appOrder(_ app: UsageApp) -> Int {
-        app == .codex ? 0 : 1
+        app.sortOrder
     }
 
     private func exportBreakdownCSV() {
@@ -462,7 +486,7 @@ struct StatsView: View {
         var csv = "date,service,model,input,cache_read,cache_write,output,total,cost_usd\n"
         for row in rows {
             let b = row.bucket
-            let service = b.app == .codex ? "Codex" : "Claude"
+            let service = b.app.shortName
             let model = "\"\(b.model.replacingOccurrences(of: "\"", with: "\"\""))\""
             csv += "\(StatsFormatter.day(b.day)),\(service),\(model),"
             csv += "\(b.inputTokens),\(b.cacheReadTokens),\(b.cacheCreationTokens),"
@@ -594,7 +618,7 @@ struct StatsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(breakdownRows.isEmpty || serviceFilter == .cursor)
+                .disabled(breakdownRows.isEmpty || !serviceFilter.hasLocalUsage)
                 .pointingHandCursor()
             }
 
@@ -614,17 +638,42 @@ struct StatsView: View {
     /// Claude 花费统计本机 CLI + 桌面 App 会话,网页/移动端消耗只反映在额度环、不计入花费。
     /// 放在「本地用量」标题下。不用 hover(`.help()` 在 .accessory 应用里仍不稳)。
     private var localSpendNote: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: "info.circle")
                 .font(.system(size: 10.5))
-            Text(tr(
-                "Claude spend counts local CLI + desktop app sessions; web / mobile usage shows in the quota, not here",
-                "Claude 花费统计本机 CLI 与桌面 App 会话;网页 / 移动端消耗见额度环、不计入"
-            ))
-            .font(.system(size: 11))
+            Text(localSpendNoteText)
+                .font(.system(size: 11))
         }
         .foregroundStyle(.tertiary)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 只说明当前筛选里出现的服务各自的用量来源。
+    private var localSpendNoteText: String {
+        let apps = Set(spendApps)
+        var parts: [String] = []
+        if apps.contains(.claude) {
+            parts.append(tr(
+                "Claude counts local CLI + desktop app sessions; web / mobile usage shows only in the quota",
+                "Claude 统计本机 CLI 与桌面 App 会话,网页 / 移动端消耗只体现在额度环"
+            ))
+        }
+        if apps.contains(.cursor) {
+            parts.append(tr(
+                "Cursor uses the official usage records (cost as billed)",
+                "Cursor 取官方用量记录,花费按账单计"
+            ))
+        }
+        if apps.contains(.antigravity) {
+            parts.append(tr(
+                "Antigravity is estimated from local conversation records at API prices",
+                "Antigravity 按本机对话记录、以 API 价格折算"
+            ))
+        }
+        if parts.isEmpty {
+            parts.append(tr("Spend is estimated from local logs at API prices", "花费按本机日志、以 API 价格折算"))
+        }
+        return parts.joined(separator: tr("; ", ";"))
     }
 
     private var customRangeRow: some View {
@@ -661,15 +710,23 @@ struct StatsView: View {
             quotaCard(only)
                 .frame(maxWidth: 380, alignment: .leading)
         } else {
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
-                    count: max(items.count, 1)
-                ),
-                spacing: 12
-            ) {
-                ForEach(items, id: \.self) { item in
-                    quotaCard(item)
+            // 4 张卡片时排成 2×2,一行塞 4 张会把套餐和重置时间挤成省略号。
+            // 同一行的卡片等高:HStack 固定为内容高度,卡片再撑满这一行(LazyVGrid 做不到行内等高)。
+            let columns = items.count >= 4 ? 2 : max(items.count, 1)
+            let rows = stride(from: 0, to: items.count, by: columns).map {
+                Array(items[$0..<min($0 + columns, items.count)])
+            }
+            VStack(spacing: 12) {
+                ForEach(rows, id: \.self) { row in
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(row, id: \.self) { item in
+                            quotaCard(item)
+                        }
+                        ForEach(0..<(columns - row.count), id: \.self) { _ in
+                            Color.clear.frame(maxWidth: .infinity)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -699,11 +756,15 @@ struct StatsView: View {
             )
         case .cursor:
             return cursorQuotaCard()
+        case .antigravity:
+            return antigravityQuotaCard()
         case .all:
             return cursorQuotaCard()
         }
     }
 
+    /// 四张卡片同一结构:头部(tile + 名称 + 套餐),下面「环在左、文字在右」,最底下一条不同周期的额度。
+    /// Antigravity 两组左右分栏,其余一栏。同一行等高,环和底部长条自然对齐。
     private func standardQuotaCard(
         filter: StatsServiceFilter,
         snapshot: QuotaSnapshot?,
@@ -716,22 +777,22 @@ struct StatsView: View {
         let unlimited = snapshot?.fiveHourUnlimited == true
         let primary = snapshot?.monitoredWindow()
         let weekly = unlimited ? nil : snapshot?.displayWeekly()
-        let windowLabel = unlimited
-            ? tr("Weekly · no 5h cap", "周额度 · 无 5 小时限制")
-            : tr("5 hours", "5 小时")
-        let reset = primary.map { formatResetHint($0.resetsAt) }
-            ?? tr("Shown after refresh", "刷新后显示")
+        let column = QuotaHeroCard.Column(
+            title: unlimited ? tr("Weekly left", "周额度剩余") : tr("5-hour left", "5 小时剩余"),
+            note: unlimited ? tr("no 5h cap", "无 5 小时限制") : nil,
+            detail: primary.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
+            remaining: primary?.remainingPercent,
+            meter: weekly.map {
+                .init(label: tr("Weekly left", "周额度剩余"), detail: formatResetHint($0.resetsAt), percent: $0.remainingPercent)
+            }
+        )
         return QuotaHeroCard(
             title: title,
             plan: plan,
             logoName: logoName,
             fallback: fallback,
             tint: tint,
-            windowLabel: windowLabel,
-            resetText: reset,
-            remaining: primary?.remainingPercent,
-            weeklyRemaining: weekly?.remainingPercent,
-            weeklyLabel: weekly == nil ? nil : tr("Weekly", "周额度"),
+            columns: [column],
             action: { focus(filter) }
         )
     }
@@ -739,7 +800,14 @@ struct StatsView: View {
     private func cursorQuotaCard() -> QuotaHeroCard {
         let cycle = appState.cursorQuota?.displayBillingCycle()
         let onDemand = appState.cursorQuota?.displayOnDemand()
-        let unsupported = cursorUnsupported
+        let column = QuotaHeroCard.Column(
+            title: cursorUnsupported ? tr("Unsupported", "暂不支持") : tr("Billing cycle left", "账期剩余"),
+            detail: cycle.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
+            remaining: cycle?.remainingPercent,
+            meter: onDemand.map {
+                .init(label: tr("On-demand left", "按量剩余"), detail: formatResetHint($0.resetsAt), percent: $0.remainingPercent)
+            }
+        )
         return QuotaHeroCard(
             title: "Cursor",
             plan: cursorPlanLine,
@@ -747,23 +815,54 @@ struct StatsView: View {
             fallback: "R",
             tint: .cursorAccent,
             logoSize: 11,
-            windowLabel: unsupported ? tr("Unsupported", "暂不支持") : tr("Billing cycle", "账期"),
-            resetText: cycle.map { formatResetHint($0.resetsAt) }
-                ?? tr("Shown here after a refresh", "查询后显示在这里"),
-            remaining: cycle?.remainingPercent,
-            extraRemaining: onDemand?.remainingPercent,
-            extraLabel: onDemand == nil ? nil : tr("On-demand left", "按量剩余"),
+            columns: [column],
             action: { focus(.cursor) }
         )
     }
 
-    private var cursorSpendEmpty: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(tr("Cursor has no local usage", "Cursor 没有本地用量"))
+    /// Antigravity:Gemini 组和 3P 组(Claude / GPT-OSS 等第三方模型)左右两栏,
+    /// 每栏一个 5 小时环,下面是这组的周额度条(拉到额度汇总时才有)。
+    private func antigravityQuotaCard() -> QuotaHeroCard {
+        let snapshot = appState.antigravityQuota
+        func column(title: String, note: String?, fiveHour: QuotaWindow?, weekly: QuotaWindow?) -> QuotaHeroCard.Column {
+            QuotaHeroCard.Column(
+                title: title,
+                note: note,
+                caption: tr("5-hour left", "5 小时剩余"),
+                detail: fiveHour.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
+                remaining: fiveHour?.remainingPercent,
+                meter: weekly.map {
+                    .init(label: tr("Weekly left", "周额度剩余"), detail: formatResetHint($0.resetsAt), percent: $0.remainingPercent)
+                }
+            )
+        }
+        return QuotaHeroCard(
+            title: "Antigravity",
+            plan: antigravityPlanLine,
+            logoName: "antigravity",
+            fallback: "A",
+            tint: .antigravityAccent,
+            columns: [
+                column(title: "Gemini", note: nil,
+                       fiveHour: snapshot?.displayFiveHour(), weekly: snapshot?.displayWeekly()),
+                column(title: "3P", note: snapshot?.otherModelsLabel.map { tr("incl. \($0)", "含 \($0)") },
+                       fiveHour: snapshot?.displayOtherModels(), weekly: snapshot?.displayOtherModelsWeekly())
+            ],
+            action: { focus(.antigravity) }
+        )
+    }
+
+    /// 当前筛选里只剩 Cursor / Antigravity 时,说明这里没有它们的本地花费。
+    private var noLocalUsageNote: some View {
+        let names = visibleQuotaFilters.filter { !$0.hasLocalUsage }
+        let english = names.map(\.englishLabel).joined(separator: " / ")
+        let chinese = names.map(\.chineseLabel).joined(separator: " / ")
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(tr("\(english) has no local usage", "\(chinese) 没有本地用量"))
                 .font(.system(size: 13, weight: .semibold))
             Text(tr(
-                "The billing cycle is above. This page does not count its spend, and there is no per-model breakdown.",
-                "账期剩余就在上面。这里不统计它的花费，也没有按模型的明细。"
+                "The remaining quota is above. This page does not count their spend, and there is no per-model breakdown.",
+                "剩余额度就在上面。这里不统计它们的花费，也没有按模型的明细。"
             ))
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -834,7 +933,7 @@ struct StatsView: View {
                 .font(.system(size: 13, weight: .semibold))
             Text(dailySamples.count < 2
                  ? tr("Spend share for this range.", "这个范围的花费占比。")
-                 : tr("Stacked by day. Codex on the bottom, Claude Code on top.", "按天堆叠，Codex 在下，Claude Code 在上。"))
+                 : tr("Stacked by day, bottom to top in legend order.", "按天堆叠，从下到上与图例顺序一致。"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.top, 3)
@@ -875,7 +974,7 @@ struct StatsView: View {
                     HStack(spacing: 3) {
                         ForEach(parts, id: \.app) { part in
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(part.app == .codex ? Color.codexAccent : Color.claudeAccent)
+                                .fill(part.app.tint)
                                 .frame(width: max(6, usable * CGFloat(part.value / total)))
                         }
                     }
@@ -893,10 +992,10 @@ struct StatsView: View {
                 let pct = total > 0 ? Int((part.value / total * 100).rounded()) : 0
                 HStack(spacing: 6) {
                     ServiceMark(
-                        color: part.app == .codex ? .codexAccent : .claudeAccent,
+                        color: part.app.tint,
                         size: 8
                     )
-                    Text(part.app == .codex ? "Codex" : "Claude Code")
+                    Text(part.app.displayName)
                     Text(StatsFormatter.cost(currentTotals(part.app).costUSD))
                         .fontWeight(.semibold)
                         .foregroundStyle(.primary)
@@ -929,7 +1028,7 @@ struct StatsView: View {
                     if index > 0 { Divider() }
                     HStack(spacing: 10) {
                         ServiceMark(
-                            color: row.app == .codex ? .codexAccent : .claudeAccent,
+                            color: row.app.tint,
                             size: 8
                         )
                         VStack(alignment: .leading, spacing: 1) {
@@ -942,7 +1041,7 @@ struct StatsView: View {
                                 .monospacedDigit()
                         }
                         Spacer(minLength: 8)
-                        let priced = Pricing.hasPrice(model: row.model)
+                        let priced = !row.app.usesLocalPricing || Pricing.hasPrice(model: row.model)
                         Text(priced ? StatsFormatter.cost(row.totals.costUSD) : StatsFormatter.unpriced)
                             .font(.system(size: 13, weight: priced ? .semibold : .regular))
                             .foregroundStyle(priced ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.secondary)
@@ -976,8 +1075,8 @@ struct StatsView: View {
                 Text(tr("Quota changes", "额度变化"))
                     .font(.system(size: 18, weight: .semibold))
                 Text(tr(
-                    "Only quota changes are shown. 5H window is tracked when available, weekly otherwise.",
-                    "仅展示额度发生变化的时间点。有 5H 额度时监测 5H,否则监测周额度。"
+                    "Dots mark quota changes; the line runs on to now. 5H window is tracked when available, weekly otherwise.",
+                    "圆点是额度变化的时间点,线一直延续到现在。有 5H 额度时监测 5H,否则监测周额度。"
                 ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
@@ -1028,13 +1127,17 @@ struct StatsView: View {
         return serviceFilter == .all || serviceFilter == .cursor
     }
 
+    private func timelineIncludes(_ filter: StatsServiceFilter) -> Bool {
+        serviceFilter == .all || serviceFilter == filter
+    }
+
     private var cursorHistoryNote: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(tr("Cursor does not keep quota history", "Cursor 不记录额度历史"))
                 .font(.system(size: 13, weight: .semibold))
             Text(tr(
-                "This view keeps Codex and Claude Code window changes. Use the current billing cycle for Cursor.",
-                "这里只保留 Codex 和 Claude Code 的窗口变化。Cursor 看当前账期即可。"
+                "This view keeps Codex, Claude Code and Antigravity window changes. Use the current billing cycle for Cursor.",
+                "这里只保留 Codex、Claude Code 和 Antigravity 的窗口变化。Cursor 看当前账期即可。"
             ))
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -1048,7 +1151,7 @@ struct StatsView: View {
     private var timelineSections: [QuotaTimelineSection] {
         var sections: [QuotaTimelineSection] = []
 
-        if serviceFilter != .claude && serviceFilter != .cursor && settingsStore.showCodex {
+        if timelineIncludes(.codex) && settingsStore.showCodex {
             let key = QuotaHistoryAccountKey.codexPrimary(accountId: appState.codexAccount?.accountId)
             if shouldShowTimelineSection(key: key, snapshot: appState.codexQuota, accountExists: appState.codexAccount != nil) {
                 sections.append(timelineSection(
@@ -1070,7 +1173,7 @@ struct StatsView: View {
             }
         }
 
-        if serviceFilter != .codex && serviceFilter != .cursor && settingsStore.showClaude {
+        if timelineIncludes(.claude) && settingsStore.showClaude {
             let key = QuotaHistoryAccountKey.claudePrimary()
             if shouldShowTimelineSection(key: key, snapshot: appState.claudeQuota, accountExists: appState.claudeAccount != nil) {
                 sections.append(timelineSection(
@@ -1078,6 +1181,36 @@ struct StatsView: View {
                     title: "Claude Code",
                     tint: .claudeAccent,
                     snapshot: appState.claudeQuota
+                ))
+            }
+        }
+
+        if timelineIncludes(.antigravity) && settingsStore.showAntigravity {
+            // Gemini 组与菜单栏主数字一致;3P 组(Claude / GPT-OSS 等)单独一条。
+            let key = QuotaHistoryAccountKey.antigravityPrimary()
+            if shouldShowTimelineSection(key: key, snapshot: appState.antigravityQuota, accountExists: appState.antigravityAccount != nil) {
+                sections.append(timelineSection(
+                    key: key,
+                    title: "Antigravity · Gemini",
+                    tint: .antigravityAccent,
+                    snapshot: appState.antigravityQuota
+                ))
+            }
+            let thirdPartyKey = QuotaHistoryAccountKey.antigravityThirdParty()
+            // 3P 组投影成 fiveHour,复用 5H 的当前值 / 窗口推断。没有 3P 组时为 nil。
+            let thirdParty: QuotaSnapshot? = appState.antigravityQuota.flatMap { snapshot in
+                guard let other = snapshot.otherModels else { return nil }
+                var projected = snapshot
+                projected.fiveHour = other
+                return projected
+            }
+            if shouldShowTimelineSection(key: thirdPartyKey, snapshot: thirdParty, accountExists: false) {
+                let models = appState.antigravityQuota?.otherModelsLabel
+                sections.append(timelineSection(
+                    key: thirdPartyKey,
+                    title: models.map { "Antigravity · 3P(\($0))" } ?? "Antigravity · 3P",
+                    tint: .antigravityAccent,
+                    snapshot: thirdParty
                 ))
             }
         }
@@ -1093,6 +1226,12 @@ struct StatsView: View {
     ) -> QuotaTimelineSection {
         let events = timelineEvents(for: key)
         let sample = appState.quotaHistory.lastSamples[key]
+        // 曲线画到区间末尾或现在(取早的);区间整个在未来时不画尾巴。
+        let (from, to) = rangeBounds
+        let now = Date()
+        let plotEnd: Date? = from < now ? min(to, now) : nil
+        // 区间内没有变动时,平线从「区间起点」和「开始连续记录的时间」里较晚的那个画起。
+        let plotStart = sample.map { max(from, $0.trackingSince ?? $0.sampledAt) }
         return QuotaTimelineSection(
             accountKey: key,
             title: title,
@@ -1101,7 +1240,9 @@ struct StatsView: View {
             currentRemaining: sample?.remainingPercent ?? roundedRemaining(snapshot),
             totalDelta: events.reduce(0) { $0 + $1.deltaPercent },
             latestEventAt: events.last?.sampledAt,
-            events: events
+            events: events,
+            plotStart: plotStart,
+            plotEnd: plotEnd
         )
     }
 
@@ -1192,6 +1333,7 @@ struct StatsView: View {
         if settingsStore.showCodex { items.append(.codex) }
         if settingsStore.showClaude { items.append(.claude) }
         if settingsStore.showCursor { items.append(.cursor) }
+        if settingsStore.showAntigravity { items.append(.antigravity) }
         return items
     }
 
@@ -1207,9 +1349,8 @@ struct StatsView: View {
     private var spendApps: [UsageApp] {
         visibleQuotaFilters.compactMap { filter in
             switch filter {
-            case .codex: return .codex
-            case .claude: return .claude
-            case .all, .cursor: return nil
+            case .all: return nil
+            default: return filter.usageApp
             }
         }
     }
@@ -1225,6 +1366,8 @@ struct StatsView: View {
             snapshot = appState.claudeQuota
         case .cursor:
             snapshot = appState.cursorQuota
+        case .antigravity:
+            snapshot = appState.antigravityQuota
         }
         guard let window = snapshot?.monitoredWindow() else { return "—" }
         return "\(Int(window.remainingPercent.rounded()))%"
@@ -1260,12 +1403,25 @@ struct StatsView: View {
         return tr("Not detected", "未识别")
     }
 
+    private var antigravityPlanLine: String {
+        if appState.antigravityQuota?.displayFiveHour() != nil {
+            return accountPlan(appState.antigravityAccount?.planName ?? appState.antigravityQuota?.planType)
+        }
+        if let error = appState.antigravityQuotaError, !error.isEmpty {
+            return error
+        }
+        if appState.antigravityHubRunning {
+            return tr("Antigravity is open. Quota hasn't come back yet.", "Antigravity 已打开，额度尚未返回")
+        }
+        return tr("Open Antigravity in the Gemini app", "在 Gemini 桌面版里打开 Antigravity 后显示")
+    }
+
     private var usageSubtitle: String {
         let rangeName = tr(range.englishLabel, range.chineseLabel)
         if range == .thisWeek, dailySamples.count <= 1 {
             return "\(rangeName) · \(tr("The week starts on Monday. Only one day has usage so far.", "本周从周一开始，目前只有一天有用量。"))"
         }
-        return "\(rangeName) · \(tr("Local logs, summed by day. Cursor is not included.", "本机日志按天汇总。Cursor 不计入。"))"
+        return "\(rangeName) · \(tr("Summed by day.", "按天汇总。"))"
     }
 
     private func formatSpendDelta(_ value: Double) -> String {
@@ -1285,7 +1441,7 @@ struct StatsView: View {
                 )
             )
         ]
-        if spendApps.count == 2 {
+        if spendApps.count >= 2 {
             items.append(MetricItem(
                 id: "spend",
                 label: tr("Spend", "花费"),
@@ -1299,7 +1455,7 @@ struct StatsView: View {
         for app in spendApps {
             items.append(MetricItem(
                 id: app.rawValue,
-                label: app == .codex ? "Codex" : "Claude Code",
+                label: app.displayName,
                 value: StatsFormatter.cost(currentTotals(app).costUSD),
                 delta: deltaPercent(
                     current: currentTotals(app).costUSD.doubleValue,
@@ -1377,17 +1533,13 @@ struct StatsView: View {
     }
 
     private var dailySamples: [DailySample] {
-        var byDay: [Date: (codex: Decimal, claude: Decimal)] = [:]
+        var byDay: [Date: [UsageApp: Decimal]] = [:]
         for b in filteredBuckets {
-            var pair = byDay[b.day] ?? (0, 0)
-            switch b.app {
-            case .codex: pair.codex += b.costUSD
-            case .claude: pair.claude += b.costUSD
-            }
-            byDay[b.day] = pair
+            byDay[b.day, default: [:]][b.app, default: 0] += b.costUSD
         }
+        let apps = spendApps
         return byDay
-            .map { DailySample(day: $0.key, codexCost: $0.value.codex, claudeCost: $0.value.claude) }
+            .map { DailySample(day: $0.key, apps: apps, costs: $0.value) }
             .sorted { $0.day < $1.day }
     }
 
@@ -1434,109 +1586,158 @@ private struct SpendModelRow: Identifiable {
 }
 
 private struct QuotaHeroCard: View {
+    /// 一栏:左边 58pt 剩余环,右边 2~3 行文字;下面可选一条不同周期的额度。
+    struct Column {
+        /// 环右侧第一行(13pt semibold),如「5 小时剩余」「账期剩余」「Gemini」。
+        var title: String
+        /// 标题后的补充(11pt secondary),如「含 Claude · GPT-OSS」。
+        var note: String? = nil
+        /// 标题下的说明(12pt secondary),分组时写窗口名「5 小时剩余」。
+        var caption: String? = nil
+        /// 最后一行(12pt),重置时间。
+        var detail: String
+        var remaining: Double?
+        var meter: Meter? = nil
+    }
+
+    struct Meter {
+        var label: String
+        var detail: String?
+        var percent: Double
+    }
+
     let title: String
     let plan: String
     let logoName: String
     let fallback: String
     let tint: Color
     var logoSize: CGFloat = 13
-    let windowLabel: String
-    let resetText: String
-    let remaining: Double?
-    var weeklyRemaining: Double? = nil
-    var weeklyLabel: String? = nil
-    var extraRemaining: Double? = nil
-    var extraLabel: String? = nil
+    let columns: [Column]
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    ServiceTile(
-                        logoName: logoName,
-                        fallback: fallback,
-                        tint: tint,
-                        size: 22,
-                        logoSize: logoSize,
-                        cornerRadius: 6
-                    )
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1)
-                        Text(plan)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                header
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
+                        if index > 0 {
+                            Divider()
+                                .padding(.horizontal, 14)
+                        }
+                        columnView(column)
                     }
-                    Spacer(minLength: 8)
-                    ring
                 }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(windowLabel)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text(resetText)
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .lineLimit(2)
-                }
-                .padding(.top, 12)
-
-                if let weeklyRemaining, let weeklyLabel {
-                    meter(label: weeklyLabel, percent: weeklyRemaining)
-                }
-                if let extraRemaining, let extraLabel {
-                    meter(label: extraLabel, percent: extraRemaining)
-                }
-                if weeklyLabel == nil && extraLabel == nil {
-                    meter(label: " ", percent: 0)
-                        .opacity(0)
-                        .accessibilityHidden(true)
-                }
+                .padding(.top, 14)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .ccPanel(cornerRadius: 12)
         }
         .buttonStyle(.plain)
         .pointingHandCursor()
     }
 
-    private var ring: some View {
-        ProgressRing(value: (remaining ?? 0) / 100, tint: ringColor, diameter: 58, stroke: 5) {
-            Text(remaining.map { "\(Int($0.rounded()))" } ?? "—")
+    private var header: some View {
+        HStack(spacing: 10) {
+            ServiceTile(
+                logoName: logoName,
+                fallback: fallback,
+                tint: tint,
+                size: 22,
+                logoSize: logoSize,
+                cornerRadius: 6
+            )
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(plan)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+        }
+    }
+
+    private func columnView(_ column: Column) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                ring(column.remaining)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(column.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        if let note = column.note {
+                            Text(note)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    if let caption = column.caption {
+                        Text(caption)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(column.detail)
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(column.caption == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                }
+            }
+            if let meter = column.meter {
+                meterView(meter)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func ring(_ remaining: Double?) -> some View {
+        ProgressRing(value: (remaining ?? 0) / 100, tint: ringColor(remaining), diameter: 58, stroke: 5) {
+            Text(remaining.map { "\(Int($0.rounded()))%" } ?? "—")
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
         }
     }
 
-    private var ringColor: Color {
+    private func ringColor(_ remaining: Double?) -> Color {
         guard let remaining else { return Color.secondary.opacity(0.35) }
         if remaining > 50 { return tint }
         if remaining < 10 { return statusColor(remainingPercent: 0, tint: tint) }
         return statusColor(remainingPercent: remaining, tint: tint)
     }
 
-    private func meter(label: String, percent: Double) -> some View {
-        let color = statusColor(remainingPercent: percent, tint: tint)
+    private func meterView(_ meter: Meter) -> some View {
+        let color = statusColor(remainingPercent: meter.percent, tint: tint)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(label)
+            HStack(spacing: 6) {
+                Text(meter.label)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(Int(percent.rounded()))%")
+                    .lineLimit(1)
+                if let detail = meter.detail {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text("\(Int(meter.percent.rounded()))%")
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
             }
-            ProgressBar(value: percent / 100, tint: color, height: 5)
+            ProgressBar(value: meter.percent / 100, tint: color, height: 5)
         }
-        .padding(.top, 12)
+        .padding(.top, 14)
     }
 }
 
@@ -1736,18 +1937,28 @@ private struct LimitRingRow: View {
 
 private struct QuotaTimelineAccountPanel: View {
     let section: QuotaTimelineSection
+    /// 所有账号共用的 X 轴范围,上下几张图的时刻对得齐。
+    let xDomain: ClosedRange<Date>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            if section.events.isEmpty {
+            let points = section.linePoints
+            if section.events.isEmpty, !points.isEmpty, let value = section.currentRemaining {
+                // 没有变动也画出当前值的平线,一眼能看到「一直是多少」。
+                QuotaTimelineChart(events: [], points: points, tint: section.tint, sharedDomain: xDomain)
+                    .frame(height: 180)
+                Text(tr("No change in this range. Remaining has stayed at \(value)%.", "该区间额度没有变化,一直是 \(value)%"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            } else if section.events.isEmpty {
                 Text(tr("No changes in range", "该区间暂无变动"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .frame(height: 120)
             } else {
-                QuotaTimelineChart(events: section.events, tint: section.tint)
+                QuotaTimelineChart(events: section.events, points: points, tint: section.tint, sharedDomain: xDomain)
                     .frame(height: 180)
                 QuotaTimelineTable(events: section.events)
             }
@@ -1818,15 +2029,25 @@ private struct QuotaTimelineAccountPanel: View {
 }
 
 private struct QuotaTimelineChart: View {
+    /// 真实变动,画点、可悬浮查看。
     let events: [QuotaChangeEvent]
+    /// 折线 / 面积的点(含尾部延伸)。
+    let points: [QuotaTimelinePoint]
     let tint: Color
+    /// 外部给定的共用 X 轴范围;为空时按本图的点自己算。
+    var sharedDomain: ClosedRange<Date>? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered: QuotaChangeEvent?
 
     /// 给 X 轴首尾各留约 4% padding,避免首点贴着 Y 轴标签、尾点贴着右缘。
     /// 单点(lo == hi)时给 ±5 分钟,防止 domain 退化。
     private var xDomain: ClosedRange<Date> {
-        let dates = events.map(\.sampledAt)
+        if let sharedDomain { return sharedDomain }
+        return Self.domain(for: points.map(\.date))
+    }
+
+    /// 首尾各留约 4% padding;单点时给 ±5 分钟。
+    static func domain(for dates: [Date]) -> ClosedRange<Date> {
         guard let lo = dates.min(), let hi = dates.max() else {
             let now = Date()
             return now.addingTimeInterval(-300)...now.addingTimeInterval(300)
@@ -1840,9 +2061,7 @@ private struct QuotaTimelineChart: View {
 
     /// 跨天区间:X 轴与浮层显示日期而非纯时刻。
     private var multiDay: Bool {
-        let dates = events.map(\.sampledAt)
-        guard let lo = dates.min(), let hi = dates.max() else { return false }
-        return !Calendar.current.isDate(lo, inSameDayAs: hi)
+        !Calendar.current.isDate(xDomain.lowerBound, inSameDayAs: xDomain.upperBound)
     }
 
     private var axisFormat: Date.FormatStyle {
@@ -1850,18 +2069,18 @@ private struct QuotaTimelineChart: View {
     }
 
     var body: some View {
-        Chart(events) { event in
+        Chart(points) { point in
             AreaMark(
-                x: .value("Time", event.sampledAt),
+                x: .value("Time", point.date),
                 yStart: .value("Base", 0),
-                yEnd: .value("Remaining", event.afterRemainingPercent)
+                yEnd: .value("Remaining", point.value)
             )
             .foregroundStyle(tint.opacity(0.12))
             .interpolationMethod(.linear)
 
             LineMark(
-                x: .value("Time", event.sampledAt),
-                y: .value("Remaining", event.afterRemainingPercent)
+                x: .value("Time", point.date),
+                y: .value("Remaining", point.value)
             )
             .foregroundStyle(tint)
             .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
@@ -2046,23 +2265,16 @@ private struct DailyUsageChart: View {
 
     var body: some View {
         Chart(samples) { sample in
-            BarMark(
-                x: .value("Day", sample.day, unit: .day),
-                y: .value("Cost", sample.codexCost.doubleValue),
-                stacking: .standard
-            )
-            .foregroundStyle(Color.codexAccent)
-            .cornerRadius(2)
-            .opacity(barOpacity(sample))
-
-            BarMark(
-                x: .value("Day", sample.day, unit: .day),
-                y: .value("Cost", sample.claudeCost.doubleValue),
-                stacking: .standard
-            )
-            .foregroundStyle(Color.claudeAccent)
-            .cornerRadius(2)
-            .opacity(barOpacity(sample))
+            ForEach(sample.apps, id: \.self) { app in
+                BarMark(
+                    x: .value("Day", sample.day, unit: .day),
+                    y: .value("Cost", sample.cost(app).doubleValue),
+                    stacking: .standard
+                )
+                .foregroundStyle(app.tint)
+                .cornerRadius(2)
+                .opacity(barOpacity(sample))
+            }
         }
         .chartXAxis {
             AxisMarks(values: .stride(by: .day, count: max(1, samples.count / 5))) { _ in
@@ -2120,11 +2332,10 @@ private struct DailyUsageChart: View {
     }
 
     private func calloutLines(_ s: DailySample) -> [ChartCallout.Line] {
-        [
-            ChartCallout.Line(label: StatsFormatter.day(s.day), value: nil, color: nil),
-            ChartCallout.Line(label: "Codex", value: StatsFormatter.cost(s.codexCost), color: .codexAccent),
-            ChartCallout.Line(label: "Claude", value: StatsFormatter.cost(s.claudeCost), color: .claudeAccent)
-        ]
+        [ChartCallout.Line(label: StatsFormatter.day(s.day), value: nil, color: nil)]
+            + s.apps.map { app in
+                ChartCallout.Line(label: app.shortName, value: StatsFormatter.cost(s.cost(app)), color: app.tint)
+            }
     }
 }
 
@@ -2179,8 +2390,22 @@ private struct ChartCallout: View {
 private struct DailySample: Identifiable {
     var id: Date { day }
     let day: Date
-    let codexCost: Decimal
-    let claudeCost: Decimal
+    /// 参与堆叠的服务,按展示顺序(Codex 在最下)。
+    let apps: [UsageApp]
+    let costs: [UsageApp: Decimal]
+
+    func cost(_ app: UsageApp) -> Decimal { costs[app] ?? 0 }
+}
+
+extension UsageApp {
+    var tint: Color {
+        switch self {
+        case .codex: return .codexAccent
+        case .claude: return .claudeAccent
+        case .cursor: return .cursorAccent
+        case .antigravity: return .antigravityAccent
+        }
+    }
 }
 
 private struct ModelRow: Identifiable {
@@ -2207,6 +2432,47 @@ private struct QuotaTimelineSection: Identifiable {
     let totalDelta: Int
     let latestEventAt: Date?
     let events: [QuotaChangeEvent]
+    /// 无变动时平线的起点。
+    let plotStart: Date?
+    /// 曲线末端(区间末尾或现在,取早的)。
+    let plotEnd: Date?
+
+    /// 折线 / 面积用的点:变动点之外,尾部补一个「到现在仍是这个值」的点;
+    /// 没有变动时只画一条当前值的平线。点只标在真实变动上。
+    var linePoints: [QuotaTimelinePoint] {
+        if events.isEmpty {
+            guard let start = plotStart, let end = plotEnd, let value = currentRemaining, start <= end else {
+                return []
+            }
+            return [
+                QuotaTimelinePoint(id: 0, date: start, value: value),
+                QuotaTimelinePoint(id: 1, date: end, value: value)
+            ]
+        }
+        var points = events.enumerated().map {
+            QuotaTimelinePoint(id: $0.offset, date: $0.element.sampledAt, value: $0.element.afterRemainingPercent)
+        }
+        if let last = events.last, let end = plotEnd, end > last.sampledAt {
+            points.append(QuotaTimelinePoint(id: points.count, date: end, value: last.afterRemainingPercent))
+        }
+        return points
+    }
+}
+
+private extension QuotaTimelineSection {
+    /// 各账号的点合在一起算一个 X 轴范围。某个服务晚开始记录,它的线就从对应时刻起画,
+    /// 不会被单独拉满整张图、看起来像一直都是这个值。
+    static func sharedDomain(_ sections: [QuotaTimelineSection]) -> ClosedRange<Date>? {
+        let dates = sections.flatMap { $0.linePoints.map(\.date) }
+        guard !dates.isEmpty else { return nil }
+        return QuotaTimelineChart.domain(for: dates)
+    }
+}
+
+private struct QuotaTimelinePoint: Identifiable {
+    let id: Int
+    let date: Date
+    let value: Int
 }
 
 // MARK: - Formatter

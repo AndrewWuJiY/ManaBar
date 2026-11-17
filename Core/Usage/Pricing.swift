@@ -18,6 +18,8 @@ enum Pricing {
     /// 键为归一化后的模型名（剥 `openai/` 前缀和末尾 `-YYYYMMDD` / `-YYYY-MM-DD` 日期段）。
     nonisolated static let builtInTable: [String: ModelPrice] = [
         // —— Claude 5 / 4.x 系（input 已不含 cache_read）——
+        // Fable 5.2（2026-11-09）：$8 / $40，cache read 0.025x（$0.20），5 分钟 cache write 1.25x（$10）
+        "claude-fable-5-2":  .init(input: 8,   output: 40,  cacheRead: 0.20, cacheCreation: 10),
         "claude-fable-5":    .init(input: 10,  output: 50,  cacheRead: 1.00, cacheCreation: 12.50),
         // Opus 5.5 官方降价：$4 / $20，cache read 0.05x（$0.20），5 分钟 cache write 1.25x（$5）；1M 上下文无溢价
         "claude-opus-5-5":   .init(input: 4,   output: 20,  cacheRead: 0.20, cacheCreation: 5.00),
@@ -70,8 +72,11 @@ enum Pricing {
         "gpt-6-luna":        .init(input: 0.10, output: 0.50, cacheRead: 0.01, cacheCreation: 0.125),
         // Codex 侧若出现带后缀的变体，官方未单独公布价，暂按 Astra 同价登记
         "gpt-6-astra-codex": .init(input: 10,   output: 50,  cacheRead: 1.00,  cacheCreation: 12.50),
-        "codex-mini-latest": .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0)
+        "codex-mini-latest": .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0),
         // codex-auto-review 内部 review，官方未公开计费；不入表 → cost=0，token 仍记录
+        // —— Gemini(Antigravity 用;LiteLLM gemini / vertex_ai 标准档,远程表拉不到时兜底)——
+        "gemini-3.8-flash":  .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
+        "gemini-3.5-flash":  .init(input: 1.5,  output: 9,    cacheRead: 0.15,  cacheCreation: 0),
     ]
 
     /// 归一化模型名：去 `openai/` 前缀；剥末尾 `-YYYY-MM-DD` 或 `-YYYYMMDD` 日期后缀；
@@ -188,10 +193,10 @@ nonisolated final class PricingStore: @unchecked Sendable {
 
 // MARK: - 远程价格表（LiteLLM）
 
-/// 从 LiteLLM 社区维护的 `model_prices_and_context_window.json` 拉取 anthropic / openai 模型价格，
+/// 从 LiteLLM 社区维护的 `model_prices_and_context_window.json` 拉取 anthropic / openai / gemini 模型价格，
 /// 解析成与内置表同口径的 `[归一化模型名: ModelPrice]`（USD / 百万 token）后注入 `Pricing`。
 ///
-/// - 只取 `litellm_provider` 为 anthropic / openai、且有 input + output 单价的条目；
+/// - 只取 `litellm_provider` 为 anthropic / openai / gemini / vertex_ai-language-models、且有 input + output 单价的条目；
 ///   键剥 `anthropic/` `openai/` 前缀后仍含 `/` 或 `:`（其他渠道、微调模型）的跳过。
 /// - 同一归一化名有多个条目时：不带日期的原名优先，否则取排序最后（日期最新）的一条，保证结果确定、指纹稳定。
 /// - 只取标准短上下文单档（忽略 `*_above_*_tokens` 阶梯价），与内置表口径一致。
@@ -207,8 +212,9 @@ nonisolated enum RemotePricing {
     /// 距上次成功拉取超过这个时长才重新拉（源文件约 3MB，不必频繁）。
     static let refreshInterval: TimeInterval = 12 * 60 * 60
 
-    private static let providers: Set<String> = ["anthropic", "openai"]
-    private static let keyPrefixes = ["anthropic/", "openai/"]
+    /// gemini / vertex_ai-language-models:Antigravity 的 Gemini 模型(同价,键分别是 `gemini/x` 和 `x`)。
+    private static let providers: Set<String> = ["anthropic", "openai", "gemini", "vertex_ai-language-models"]
+    private static let keyPrefixes = ["anthropic/", "openai/", "gemini/"]
     /// 解析出的模型数低于该值视为内容异常（源文件格式变了 / 被截断），不采用。
     private static let minimumModelCount = 20
     private static let fileName = "remote-pricing.json"

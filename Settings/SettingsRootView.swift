@@ -169,17 +169,75 @@ struct SettingsRootView: View {
                         }
                     })
                 )
+                // 没有本地凭据:Gemini 桌面版拉起的 hub 在运行即视为已连接。
+                // 邮箱来自最近一次额度响应;与其他三行一致,设置页不受隐私模式影响。
+                AccountRow(
+                    title: "Antigravity",
+                    subtitle: "Gemini app",
+                    tint: .antigravityAccent,
+                    logoName: "antigravity",
+                    fallback: "A",
+                    email: appState.antigravityAccount?.email,
+                    plan: appState.antigravityAccount?.planName ?? appState.antigravityQuota?.planType,
+                    detected: appState.antigravityHubRunning || appState.antigravityQuota != nil,
+                    isOn: Binding(get: { settings.showAntigravity }, set: { newValue in
+                        settings.showAntigravity = newValue
+                        appState.publishWidgetState(force: true)
+                        if newValue {
+                            Task { await appState.refreshQuotas(reason: .userInitiated) }
+                        }
+                    })
+                )
             }
 
-            // 其他 Codex 账号（手动导入）
+            // 其他账号（手动导入）。目前只有 Codex 能安全地只读导入,其余服务在下面说明原因。
             PrefsGroup(
-                title: "Other Codex Accounts",
-                chinese: "其他 Codex 账号",
-                desc: "Paste auth.json to monitor additional Codex accounts (view only).",
-                chineseDesc: "粘贴 auth.json 添加更多 Codex 账号额度，仅查看，不会切换 CLI 登录状态"
+                title: "Other Accounts",
+                chinese: "其他账号",
+                desc: "Add more accounts to watch, view only. Your sign-in on this Mac is never switched.",
+                chineseDesc: "添加更多要盯的账号，仅查看，不会切换本机登录状态"
             ) {
                 ImportedCodexAccountsView()
+                Divider()
+                otherAccountsNote
             }
+        }
+    }
+
+    /// 为什么其他服务暂时不能导入额外账号。
+    private var otherAccountsNote: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            otherAccountsNoteRow(
+                name: "Claude Code",
+                english: "Not supported: each refresh rotates Claude's sign-in token, which would sign the other device or CLI out.",
+                chinese: "暂不支持：Claude 每次续期都会换新登录凭据，导入的账号会把原设备或 CLI 挤下线。"
+            )
+            otherAccountsNoteRow(
+                name: "Cursor",
+                english: "Only the account signed in to Cursor on this Mac for now.",
+                chinese: "目前只读取本机 Cursor 当前登录的账号。"
+            )
+            otherAccountsNoteRow(
+                name: "Antigravity",
+                english: "Read from the Gemini app running on this Mac, so only its current account.",
+                chinese: "额度来自本机运行中的 Gemini App，只能显示它当前登录的账号。"
+            )
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func otherAccountsNoteRow(name: String, english: String, chinese: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(name)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 78, alignment: .leading)
+            Text(tr(english, chinese))
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -215,6 +273,29 @@ struct SettingsRootView: View {
                     .toggleStyle(.switch)
                     .tint(.green)
                     .disabled(!settings.showCursor)
+            }
+            PrefsRow(
+                label: "Show Antigravity",
+                chinese: "显示 Antigravity",
+                desc: "Gemini models' 5-hour percent. Ignores the 5H / WK picker.",
+                chineseDesc: "显示 Gemini 模型 5 小时剩余,不跟 5H / WK 切换"
+            ) {
+                Toggle("", isOn: Binding(get: { settings.menuBarShowAntigravity }, set: { settings.menuBarShowAntigravity = $0 }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(.green)
+                    .disabled(!settings.showAntigravity)
+            }
+            PrefsRow(
+                label: "Two-row layout",
+                chinese: "双行紧凑",
+                desc: "Icon on top, number below. About half as wide, so it is less likely to hide behind the notch.",
+                chineseDesc: "上面图标、下面数字,宽度约减半,不容易被刘海挡住"
+            ) {
+                Toggle("", isOn: Binding(get: { settings.menuBarStacked }, set: { settings.menuBarStacked = $0 }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(.green)
             }
             PrefsRow(
                 label: "Quota period",
@@ -307,6 +388,19 @@ struct SettingsRootView: View {
                 .toggleStyle(.switch)
                 .tint(.green)
                 .disabled(!settings.floatingEnabled || !settings.showCursor)
+            }
+            PrefsRow(label: "Show Antigravity row", chinese: "显示 Antigravity 行") {
+                Toggle("", isOn: Binding(
+                    get: { settings.floatingShowAntigravity },
+                    set: { newValue in
+                        settings.floatingShowAntigravity = newValue
+                        FloatingPanelController.shared.sync()
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(.green)
+                .disabled(!settings.floatingEnabled || !settings.showAntigravity)
             }
             PrefsRow(label: "Show 5h reset time", chinese: "显示 5h 重置时间") {
                 Toggle("", isOn: Binding(
@@ -589,7 +683,8 @@ private struct AccountRow: View {
     let fallback: String
     let email: String?
     let plan: String?
-    /// 覆盖「有邮箱才算已连接」。Cursor 钥匙串回退可能没有邮箱,但 token 已经在。
+    /// 覆盖「有邮箱才算已连接」。Cursor 钥匙串回退可能没有邮箱,但 token 已经在;
+    /// Antigravity 看本地 hub 是否在运行。
     var detected: Bool? = nil
     @Binding var isOn: Bool
 

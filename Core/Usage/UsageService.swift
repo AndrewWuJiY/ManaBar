@@ -36,7 +36,8 @@ final class UsageService {
         let pricingFingerprint = Pricing.fingerprint
         if resetAggregatorOnNextScan {
             resetAggregatorOnNextScan = false
-            aggregator.load(from: [])
+            // Cursor 的花费来自接口,不随价格表变;清空会丢掉接口拉不回的更早账期,所以保留。
+            aggregator.load(from: aggregator.snapshot(app: .cursor))
         }
         let prev = await Task.detached(priority: .utility) {
             ScanCache.load()
@@ -46,15 +47,27 @@ final class UsageService {
         async let claudeTask = Task.detached(priority: .utility) {
             ClaudeJSONLScanner.scan(previous: prev.claude, seenMessageIds: prevSeen)
         }.value
+        let prevCodexSessions = prev.codexIngestedSessionIds
         async let codexTask = Task.detached(priority: .utility) {
-            CodexJSONLScanner.scan(previous: prev.codex)
+            CodexJSONLScanner.scan(previous: prev.codex, ingestedSessionIds: prevCodexSessions)
+        }.value
+
+        let scanAntigravity = SettingsStore.shared.showAntigravity
+        async let antigravityTask = Task.detached(priority: .utility) {
+            scanAntigravity ? AntigravityUsageScanner.scan() : nil
         }.value
 
         let claude = await claudeTask
         let codex = await codexTask
+        let antigravity = await antigravityTask
 
         aggregator.ingest(claude.entries)
         aggregator.ingest(codex.entries)
+        // Antigravity 每次全量重扫:按扫到的日期整天替换,不和上一轮叠加。
+        if let antigravity {
+            let days = Set(antigravity.entries.map(\.day))
+            aggregator.replace(app: .antigravity, days: days, with: antigravity.entries)
+        }
 
         // 持久化
         let buckets = aggregator.snapshot()
@@ -62,7 +75,8 @@ final class UsageService {
             pricingFingerprint: pricingFingerprint,
             claude: claude.newState,
             codex: codex.newState,
-            claudeSeenMessageIds: claude.newSeenIds
+            claudeSeenMessageIds: claude.newSeenIds,
+            codexIngestedSessionIds: codex.ingestedSessionIds
         )
         let rollup = UsageRollupPayload(
             pricingFingerprint: pricingFingerprint,
@@ -87,13 +101,32 @@ final class UsageService {
         publishTotals()
 
         let elapsed = String(format: "%.2fs", Date().timeIntervalSince(started))
-        print("[UsageScan 用量扫描] claude files=\(claude.filesScanned) lines=\(claude.linesParsed) new=\(claude.entries.count); codex files=\(codex.filesScanned) lines=\(codex.linesParsed) new=\(codex.entries.count); elapsed=\(elapsed)")
+        let antigravitySummary = antigravity.map { "conversations=\($0.conversations) generations=\($0.generations)" } ?? "off"
+        print("[UsageScan 用量扫描] claude files=\(claude.filesScanned) lines=\(claude.linesParsed) new=\(claude.entries.count); codex files=\(codex.filesScanned) lines=\(codex.linesParsed) new=\(codex.entries.count) zst=\(codex.zstDecoded); antigravity \(antigravitySummary); elapsed=\(elapsed)")
 
         if rescanPending {
             rescanPending = false
             // 本函数返回、isScanning 复位后再跑
             Task { await self.scanNow() }
         }
+    }
+
+    /// Cursor 用量接口拉回后调用:按拉取范围内的日期整天替换 Cursor 桶,再落盘。
+    /// `days` 是本次请求覆盖的所有日期(包括没有用量的日子),这样当天删掉的记录也能被清掉。
+    func applyCursorUsage(_ entries: [UsageEntry], days: Set<Date>) async {
+        aggregator.replace(app: .cursor, days: days, with: entries)
+        let rollup = UsageRollupPayload(
+            pricingFingerprint: Pricing.fingerprint,
+            buckets: aggregator.snapshot(),
+            updatedAt: Date()
+        )
+        await Task.detached(priority: .utility) {
+            do {
+                try UsageRollupCache.save(rollup)
+            } catch {
+                print("[UsageScan 用量扫描] 汇总写盘失败 usage-rollup save failed: \(error)")
+            }
+        }.value
     }
 
     /// 价格表变化（远程表更新）后调用：清空聚合并全量重扫，用新价格重算全部历史桶。

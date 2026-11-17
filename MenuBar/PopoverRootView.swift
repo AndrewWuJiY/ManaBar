@@ -111,10 +111,12 @@ struct PopoverRootView: View {
     /// `now` 由 header 的 TimelineView 提供,让"Xs 前已刷新"实时滚动。
     private func headerSubtitle(now: Date) -> String {
         let showCursor = SettingsStore.shared.showCursor
+        let showAntigravity = SettingsStore.shared.showAntigravity
         let latest = [
             appState.codexRefreshState.lastSuccessAt,
             appState.claudeRefreshState.lastSuccessAt,
-            showCursor ? appState.cursorRefreshState.lastSuccessAt : nil
+            showCursor ? appState.cursorRefreshState.lastSuccessAt : nil,
+            showAntigravity ? appState.antigravityRefreshState.lastSuccessAt : nil
         ].compactMap { $0 }.max()
 
         if let latest {
@@ -122,7 +124,8 @@ struct PopoverRootView: View {
             return tr("refreshed \(age) ago", "\(age) 前已刷新")
         }
         if appState.codexQuotaError != nil || appState.claudeQuotaError != nil
-            || (showCursor && appState.cursorQuotaError != nil) {
+            || (showCursor && appState.cursorQuotaError != nil)
+            || (showAntigravity && appState.antigravityQuotaError != nil) {
             return tr("refresh failed", "刷新失败")
         }
         return tr("waiting…", "等待数据")
@@ -135,8 +138,9 @@ struct PopoverRootView: View {
         let showCodex = SettingsStore.shared.showCodex
         let showClaude = SettingsStore.shared.showClaude
         let showCursor = SettingsStore.shared.showCursor
+        let showAntigravity = SettingsStore.shared.showAntigravity
 
-        if !showCodex && !showClaude && !showCursor {
+        if !showCodex && !showClaude && !showCursor && !showAntigravity {
             VStack(spacing: 6) {
                 Text(tr("No services enabled", "未启用任何服务"))
                     .font(.system(size: 12, weight: .medium))
@@ -209,6 +213,25 @@ struct PopoverRootView: View {
                         serviceStatus: nil
                     )
                 }
+
+                if showAntigravity && (showCodex || hasImported || showClaude || showCursor) {
+                    Divider().padding(.horizontal, 16)
+                }
+                if showAntigravity {
+                    ServiceBlockView(
+                        title: "Antigravity",
+                        subtitle: antigravitySubtitle,
+                        tint: .antigravityAccent,
+                        logoName: "antigravity",
+                        fallback: "A",
+                        app: .antigravity,
+                        snapshot: appState.antigravityQuota,
+                        error: appState.antigravityQuotaError,
+                        weekSpend: 0,
+                        todayCost: nil,
+                        serviceStatus: nil
+                    )
+                }
             }
         }
     }
@@ -252,6 +275,19 @@ struct PopoverRootView: View {
         return parts.joined(separator: " · ")
     }
 
+    private var antigravitySubtitle: String {
+        let privacy = SettingsStore.shared.privacyMode
+        var parts: [String] = []
+        if !privacy, let email = appState.antigravityAccount?.email, !email.isEmpty {
+            parts.append(email)
+        }
+        if let plan = appState.antigravityAccount?.planName ?? appState.antigravityQuota?.planType, !plan.isEmpty {
+            parts.append(plan)
+        }
+        if parts.isEmpty { parts.append("Google") }
+        return parts.joined(separator: " · ")
+    }
+
     private func weekSpend(for app: UsageApp) -> Decimal {
         let (from, to) = Self.weekBounds()
         let totals = appState.usageService.aggregator.totals(app: app, from: from, to: to)
@@ -265,13 +301,16 @@ struct PopoverRootView: View {
         let codex = appState.codexRefreshState
         let claude = appState.claudeRefreshState
         let cursor = appState.cursorRefreshState
+        let antigravity = appState.antigravityRefreshState
         let codexLast = settings.showCodex ? codex.lastSuccessAt : nil
         let claudeLast = settings.showClaude ? claude.lastSuccessAt : nil
         let cursorLast = settings.showCursor ? cursor.lastSuccessAt : nil
-        let latest = [codexLast, claudeLast, cursorLast].compactMap { $0 }.max()
+        let antigravityLast = settings.showAntigravity ? antigravity.lastSuccessAt : nil
+        let latest = [codexLast, claudeLast, cursorLast, antigravityLast].compactMap { $0 }.max()
         let hasError = (settings.showCodex && codex.lastError != nil)
             || (settings.showClaude && claude.lastError != nil)
             || (settings.showCursor && cursor.lastError != nil)
+            || (settings.showAntigravity && antigravity.lastError != nil)
 
         guard let latest else {
             return hasError ? .offline : nil
@@ -349,8 +388,12 @@ private struct ServiceBlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerRow
-            bodyRow
-            if !isCursor || snapshot?.onDemand != nil {
+            if isAntigravity {
+                antigravityGroupsRow
+            } else {
+                bodyRow
+            }
+            if showsSecondaryRow {
                 weeklyRow
             }
             if let message = shortError(error) {
@@ -439,7 +482,7 @@ private struct ServiceBlockView: View {
 
                         Spacer(minLength: 8)
 
-                        if !isCursor {
+                        if showsCost {
                             HStack(spacing: 10) {
                                 statInline(value: formatCostInt(todayCost), english: "today", chinese: "今日")
                                 statInline(value: formatCostInt(weekSpend), english: "this week", chinese: "本周")
@@ -454,7 +497,7 @@ private struct ServiceBlockView: View {
 
                         Spacer(minLength: 0)
 
-                        if !isCursor {
+                        if showsCost {
                             BilingualInline(english: "cost", chinese: "花费")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.tertiary)
@@ -466,13 +509,97 @@ private struct ServiceBlockView: View {
         }
     }
 
+    /// Antigravity 的 Gemini 组和 3P 组都是 5 小时窗口,地位相同,左右并排;
+    /// 底部那一行只留给「周额度 / 按量」这类不同周期的额度,Antigravity 不渲染。
+    private var antigravityGroupsRow: some View {
+        HStack(alignment: .top, spacing: 18) {
+            groupColumn(
+                window: snapshot?.displayFiveHour(),
+                weekly: snapshot?.displayWeekly(),
+                caption: tr("GEMINI · 5-HOUR", "GEMINI · 五小时"),
+                note: nil
+            )
+            groupColumn(
+                window: snapshot?.displayOtherModels(),
+                weekly: snapshot?.displayOtherModelsWeekly(),
+                caption: tr("3P · 5-HOUR", "3P · 五小时"),
+                note: snapshot?.otherModelsLabel
+            )
+        }
+    }
+
+    /// 一组额度:上面是 5 小时(大数字 + 粗条),下面一行是这组的周额度(细条),与其他服务底部的周额度行同一口径。
+    private func groupColumn(window: QuotaWindow?, weekly: QuotaWindow?, caption: String, note: String?) -> some View {
+        let remaining = window?.remainingPercent ?? 0
+        let color = window == nil ? Color.secondary : statusColor(remainingPercent: remaining, tint: tint)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(window.map { "\(Int($0.remainingPercent.rounded()))" } ?? "--")
+                    .font(.system(size: 26, weight: .semibold))
+                    .monospacedDigit()
+                    .kerning(-0.6)
+                    .foregroundStyle(color)
+                Text("%")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(color.opacity(0.75))
+                Spacer(minLength: 6)
+                ResetTimeText(resetsAt: window?.resetsAt)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            ProgressBar(value: remaining / 100, tint: color, height: 5)
+            HStack(spacing: 6) {
+                Text(caption)
+                    .font(.system(size: 9, weight: .semibold))
+                    .kerning(0.5)
+                    .foregroundStyle(.tertiary)
+                if let note {
+                    Text(note)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if let weekly {
+                groupWeeklyRow(weekly)
+                    .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func groupWeeklyRow(_ weekly: QuotaWindow) -> some View {
+        let remaining = weekly.remainingPercent
+        let color = statusColor(remainingPercent: remaining, tint: tint)
+        return HStack(spacing: 6) {
+            Text(tr("WEEK", "周额度"))
+                .font(.system(size: 9, weight: .semibold))
+                .kerning(0.5)
+                .foregroundStyle(.tertiary)
+                .fixedSize()
+            ProgressBar(value: remaining / 100, tint: color, height: 2.5)
+            Text("\(Int(remaining.rounded()))%")
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .fixedSize()
+            ResetTimeText(resetsAt: weekly.resetsAt)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+
     private var weeklyRow: some View {
         HStack(spacing: 10) {
-            Text(isCursor ? "OD" : "WK")
+            Text(secondaryTag)
                 .font(.system(size: 9, weight: .semibold))
                 .kerning(0.6)
                 .foregroundStyle(.tertiary)
-                .frame(width: 36, alignment: .leading)
+                .frame(width: 40, alignment: .leading)
 
             ProgressBar(value: secondaryRemaining / 100, tint: secondaryColor, height: 2.5)
 
@@ -484,6 +611,7 @@ private struct ServiceBlockView: View {
             ResetTimeText(resetsAt: secondaryWindow?.resetsAt)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
+
         }
     }
 
@@ -502,9 +630,27 @@ private struct ServiceBlockView: View {
     // MARK: Derived data
 
     private var isCursor: Bool { app == .cursor }
+    private var isAntigravity: Bool { app == .antigravity }
+
+    /// Cursor / Antigravity 没有本地会话日志,不显示今日 / 本周花费。
+    private var showsCost: Bool { !isCursor && !isAntigravity }
+
+    /// 底部一行只放不同周期的额度:Codex / Claude 的周额度,Cursor 开了按量付费时的按量。
+    /// Antigravity 的两组都是 5 小时,已在上面并排显示。
+    private var showsSecondaryRow: Bool {
+        if isCursor { return snapshot?.onDemand != nil }
+        if isAntigravity { return false }
+        return true
+    }
+
+    /// 第二行标签:周额度 / 按量。都是剩余百分比。
+    private var secondaryTag: String {
+        if isCursor { return tr("OD", "按量") }
+        return tr("WEEK", "周额度")
+    }
 
     private var fiveHourUnlimited: Bool {
-        !isCursor && snapshot?.fiveHourUnlimited == true
+        !isCursor && !isAntigravity && snapshot?.fiveHourUnlimited == true
     }
 
     private var primaryWindow: QuotaWindow? {
@@ -514,11 +660,13 @@ private struct ServiceBlockView: View {
 
     private var secondaryWindow: QuotaWindow? {
         if isCursor { return snapshot?.displayOnDemand() }
+        if isAntigravity { return snapshot?.displayOtherModels() }
         return snapshot?.displayWeekly()
     }
 
     private var primaryCaption: String {
         if isCursor { return tr("CYCLE · BILLING", "CYCLE · 账期") }
+        if isAntigravity { return tr("5-HOUR · GEMINI", "5-HOUR · GEMINI") }
         if fiveHourUnlimited { return tr("5-HOUR · UNLIMITED", "5-HOUR · 无限制") }
         return "5-HOUR · 五小时"
     }

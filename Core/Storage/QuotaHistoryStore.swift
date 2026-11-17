@@ -4,6 +4,10 @@ enum QuotaHistoryAccountKind: String, Sendable, Codable {
     case codexPrimary
     case codexImported
     case claudePrimary
+    /// Antigravity Gemini 组(5 小时窗口)。
+    case antigravityPrimary
+    /// Antigravity 3P 组(Claude / GPT-OSS 等第三方模型,5 小时窗口)。
+    case antigravityThirdParty
 }
 
 /// 被记录的额度窗口类型。5H 优先;服务当前没有 5H 窗口时回退记录周额度
@@ -22,6 +26,9 @@ struct QuotaHistorySample: Sendable, Equatable, Codable {
     var resetsAt: Date?
     /// 旧数据(仅记录 5H 的时期)没有此字段,按 5H 处理。
     var window: QuotaHistoryWindowKind?
+    /// 这条基线从什么时候开始连续记录(窗口类型切换会重新开始)。
+    /// 时间线在区间内没有变动时,用它决定平线从哪里画起。旧数据没有此字段。
+    var trackingSince: Date? = nil
 
     var windowKind: QuotaHistoryWindowKind { window ?? .fiveHour }
 }
@@ -52,6 +59,40 @@ struct QuotaHistoryPayload: Sendable, Equatable, Codable {
     var events: [QuotaChangeEvent] = []
 }
 
+/// 逐条容错解码:读不懂的单条样本 / 事件(例如新版本写入、旧版本不认识的服务)直接跳过,
+/// 不让一条记录拖垮整个文件。否则整文件解码失败会退回空历史,下次写盘就把旧历史覆盖掉。
+extension QuotaHistoryPayload {
+    enum CodingKeys: String, CodingKey {
+        case version, dayStart, lastSamples, events
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
+        dayStart = try c.decodeIfPresent(Date.self, forKey: .dayStart) ?? QuotaHistoryStore.todayStart()
+        let samples = try c.decodeIfPresent([String: LossyHistoryItem<QuotaHistorySample>].self, forKey: .lastSamples) ?? [:]
+        lastSamples = samples.compactMapValues(\.value)
+        let rawEvents = try c.decodeIfPresent([LossyHistoryItem<QuotaChangeEvent>].self, forKey: .events) ?? []
+        events = rawEvents.compactMap(\.value)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(dayStart, forKey: .dayStart)
+        try c.encode(lastSamples, forKey: .lastSamples)
+        try c.encode(events, forKey: .events)
+    }
+}
+
+private struct LossyHistoryItem<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
 enum QuotaHistoryAccountKey {
     nonisolated static func codexPrimary(accountId: String?) -> String {
         if let id = nonEmpty(accountId) {
@@ -66,6 +107,14 @@ enum QuotaHistoryAccountKey {
 
     nonisolated static func claudePrimary() -> String {
         "claude:primary"
+    }
+
+    nonisolated static func antigravityPrimary() -> String {
+        "antigravity:primary"
+    }
+
+    nonisolated static func antigravityThirdParty() -> String {
+        "antigravity:3p"
     }
 
     nonisolated private static func nonEmpty(_ value: String?) -> String? {
@@ -88,6 +137,8 @@ enum QuotaHistoryStore {
         if let payload = decodeFile(fileURL()), payload.version == QuotaHistoryPayload.currentVersion {
             return prune(payload, now: now)
         }
+        // 文件在但读不了(损坏或格式不认识):先挪到一边留底,不让下次写盘把它覆盖掉。
+        preserveUnreadableFile(now: now)
         // 迁移:旧版 v1 只存当天的 quota-history-today.json,搬进新存储。
         if let legacy = decodeFile(legacyFileURL()) {
             var migrated = QuotaHistoryPayload(dayStart: todayStart(now: now))
@@ -103,6 +154,22 @@ enum QuotaHistoryStore {
               let payload = try? JSONDecoder().decode(QuotaHistoryPayload.self, from: data)
         else { return nil }
         return payload
+    }
+
+    /// 把读不了的历史文件改名为 `quota-history.unreadable-<时间戳>.json`,方便事后找回。
+    nonisolated private static func preserveUnreadableFile(now: Date) {
+        let url = fileURL()
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return }
+        let stamp = Int(now.timeIntervalSince1970)
+        let backup = url.deletingLastPathComponent()
+            .appendingPathComponent("quota-history.unreadable-\(stamp).json", isDirectory: false)
+        do {
+            try fm.moveItem(at: url, to: backup)
+            print("[QuotaHistory 额度历史] 无法解析,已另存 unreadable file moved to \(backup.lastPathComponent)")
+        } catch {
+            print("[QuotaHistory 额度历史] 另存失败 backup failed: \(error)")
+        }
     }
 
     nonisolated static func save(_ payload: QuotaHistoryPayload) throws {
@@ -138,6 +205,7 @@ enum QuotaHistoryStore {
         let remaining = roundedPercent(tracked.window.remainingPercent)
         let previous = next.lastSamples[accountKey]
 
+        let continuing = previous?.windowKind == tracked.kind
         next.lastSamples[accountKey] = QuotaHistorySample(
             accountKey: accountKey,
             app: app,
@@ -145,7 +213,8 @@ enum QuotaHistoryStore {
             sampledAt: sampledAt,
             remainingPercent: remaining,
             resetsAt: tracked.window.resetsAt,
-            window: tracked.kind
+            window: tracked.kind,
+            trackingSince: continuing ? (previous?.trackingSince ?? previous?.sampledAt) : Optional(sampledAt)
         )
 
         // 无基线,或窗口类型发生切换(5H ⇄ 周):只重置基线,

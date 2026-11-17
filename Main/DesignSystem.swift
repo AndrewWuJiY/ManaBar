@@ -3,11 +3,11 @@ import AppKit
 
 // MARK: - Product accent colors
 //
-// Codex / Claude / Cursor 识别色定义在 Asset Catalog
-// (CodexAccent / ClaudeAccent / CursorAccent)。
-// 浅色 #718DFF / #D97757 / #1C1C1E,深色 #8FA6FF / #E68A6E / #E6E6EA。
+// Codex / Claude / Cursor / Antigravity 识别色定义在 Asset Catalog
+// (CodexAccent / ClaudeAccent / CursorAccent / AntigravityAccent)。
+// 浅色 #718DFF / #D97757 / #2C2C2E / #3DAEA2,深色 #8FA6FF / #E68A6E / #D8D8DC / #66CCC2。
 // Cursor 的 tile 不铺这块颜色,见 ServiceTile:浅色黑底、深色白底。
-// Xcode 自动生成 `Color.codexAccent` / `Color.claudeAccent` / `Color.cursorAccent`。
+// Xcode 自动生成 `Color.codexAccent` / `Color.claudeAccent` / `Color.cursorAccent` / `Color.antigravityAccent`。
 // 见 docs/03-设计风格.md §4.2。
 
 

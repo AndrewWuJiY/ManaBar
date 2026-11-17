@@ -4,6 +4,7 @@ enum QuotaApp: String, Sendable, Codable {
     case codex
     case claude
     case cursor
+    case antigravity
 }
 
 enum QuotaSnapshotSource: String, Sendable, Codable {
@@ -59,6 +60,13 @@ struct QuotaSnapshot: Sendable, Equatable, Codable {
     var billingCycle: QuotaWindow? = nil
     /// Cursor 按量付费上限。未开启时为空。
     var onDemand: QuotaWindow? = nil
+    /// Antigravity 非 Gemini 模型组(Claude / GPT-OSS 等)的 5 小时窗口。
+    /// Antigravity 的 Gemini 组放在 `fiveHour`,作为主数字;其余 App 不用。
+    var otherModels: QuotaWindow? = nil
+    /// Antigravity 3P 组里的模型系列名,如 "Claude · GPT-OSS",供界面在「3P」后括号备注。
+    var otherModelsLabel: String? = nil
+    /// Antigravity 3P 组的周窗口。Gemini 组的周窗口放在 `weekly`。
+    var otherModelsWeekly: QuotaWindow? = nil
 
     /// 服务端返回了周窗口但没有 5h 窗口 ⇒ 该服务当前没有 5 小时限制
     /// (2026-07 OpenAI 暂时移除 Plus/Business/Pro 的 5h 限制)。
@@ -71,11 +79,15 @@ struct QuotaSnapshot: Sendable, Equatable, Codable {
     func displayWeekly(now: Date = Date()) -> QuotaWindow? { Self.live(weekly, now: now) }
     func displayBillingCycle(now: Date = Date()) -> QuotaWindow? { Self.live(billingCycle, now: now) }
     func displayOnDemand(now: Date = Date()) -> QuotaWindow? { Self.live(onDemand, now: now) }
+    func displayOtherModels(now: Date = Date()) -> QuotaWindow? { Self.live(otherModels, now: now) }
+    func displayOtherModelsWeekly(now: Date = Date()) -> QuotaWindow? { Self.live(otherModelsWeekly, now: now) }
 
     /// 菜单栏、悬浮窗、小组件共用的主数字。
-    /// Cursor 永远是账期剩余;Codex / Claude 优先 5h,没有 5h 限制时回退周窗口。
+    /// Cursor 永远是账期剩余;Antigravity 永远是 Gemini 组 5h 窗口;
+    /// Codex / Claude 优先 5h,没有 5h 限制时回退周窗口。
     func monitoredWindow(now: Date = Date()) -> QuotaWindow? {
         if app == .cursor { return displayBillingCycle(now: now) }
+        if app == .antigravity { return displayFiveHour(now: now) }
         return fiveHourUnlimited ? displayWeekly(now: now) : displayFiveHour(now: now)
     }
 
@@ -101,6 +113,8 @@ enum QuotaError: Error, CustomStringConvertible {
     /// access_token 已过期。ManaBar 对 CLI 共享凭据只读、不自行续期,
     /// 需等对应 CLI(claude / codex)下次运行时刷新写回。
     case tokenExpired(QuotaApp)
+    /// 本机没有可用的 Antigravity 本地服务(Gemini 桌面版未运行,或 hub 发现文件已失效)。
+    case localServiceUnavailable
 
     var description: String {
         switch self {
@@ -117,7 +131,10 @@ enum QuotaError: Error, CustomStringConvertible {
             case .claude: return "Claude 凭据已过期,等待 Claude Code 续期(运行一次 claude 即可恢复)"
             case .codex: return "Codex 凭据已过期,等待 Codex CLI 续期(运行一次 codex 即可恢复)"
             case .cursor: return "Cursor 凭据已过期,打开一次 Cursor 即可恢复"
+            case .antigravity: return "Antigravity 登录已失效,在 Gemini 桌面版重新登录后再刷新"
             }
+        case .localServiceUnavailable:
+            return "Gemini 桌面版的 Antigravity 没开,打开后自动更新;只用 CLI 时拿不到新额度"
         }
     }
 

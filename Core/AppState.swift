@@ -12,6 +12,10 @@ final class AppState {
     var codexError: String?
     var claudeError: String?
     var cursorError: String?
+    /// 来自最近一次成功的 GetUserStatus,不是本地凭据。见 AntigravityQuotaClient。
+    var antigravityAccount: AntigravityAccount?
+    /// 本机是否有 Antigravity hub(Gemini 桌面版拉起)在运行。每次刷新时重新探测。
+    var antigravityHubRunning = false
 
     // MARK: 导入的 Codex 副账号
     //
@@ -39,15 +43,19 @@ final class AppState {
     var codexQuota: QuotaSnapshot?
     var claudeQuota: QuotaSnapshot?
     var cursorQuota: QuotaSnapshot?
+    var antigravityQuota: QuotaSnapshot?
     var codexQuotaError: String?
     var claudeQuotaError: String?
     var cursorQuotaError: String?
+    var antigravityQuotaError: String?
     var codexQuotaSource: QuotaSnapshotSource?
     var claudeQuotaSource: QuotaSnapshotSource?
     var cursorQuotaSource: QuotaSnapshotSource?
+    var antigravityQuotaSource: QuotaSnapshotSource?
     var codexRefreshState = QuotaRefreshState()
     var claudeRefreshState = QuotaRefreshState()
     var cursorRefreshState = QuotaRefreshState()
+    var antigravityRefreshState = QuotaRefreshState()
     var quotaHistory = QuotaHistoryPayload()
 
     var codexTodayCost: Decimal?
@@ -62,6 +70,12 @@ final class AppState {
     private var didBootstrap = false
     private var quotaCache = QuotaCachePayload()
     private var claudeFallbackBackoffUntil: Date?
+    /// Cursor 用量记录(明细用)。与额度分开节流:成功后 15 分钟内不再拉,429 后按统一退避。
+    private var cursorUsageLastSuccessAt: Date?
+    private var cursorUsageBackoffUntil: Date?
+    private var cursorUsageInFlight = false
+    /// 最近一次拉 Cursor 用量失败的原因;成功后清空。旧数据保留不动。
+    var cursorUsageError: String?
     /// 最近一次 CLI 兜底失败时展示的错误文案;nil = 从未执行或上次成功。冷却期内据此决定展示内容。
     private var claudeFallbackLastError: String?
 
@@ -99,6 +113,7 @@ final class AppState {
         maybeShowKeychainPrompt()
         await loadClaude()
         await loadCursor()
+        await detectAntigravityHub()
         logCredentialSummary()
 
         if !SettingsStore.shared.didCompleteOnboarding {
@@ -168,9 +183,11 @@ final class AppState {
         await loadCodex()
         await loadClaude()
         await loadCursor()
+        await detectAntigravityHub()
         await loadCodexQuota(reason: reason)
         await loadClaudeQuota(reason: reason)
         await loadCursorQuota(reason: reason)
+        await loadAntigravityQuota(reason: reason)
         await loadAllImportedCodexQuotas(reason: reason)
         logQuotaSummary()
     }
@@ -256,6 +273,11 @@ final class AppState {
             source = cursorQuotaSource
             error = cursorQuotaError
             state = cursorRefreshState
+        case .antigravity:
+            snapshot = antigravityQuota
+            source = antigravityQuotaSource
+            error = antigravityQuotaError
+            state = antigravityRefreshState
         }
 
         var parts: [String] = []
@@ -296,6 +318,12 @@ final class AppState {
             cursorQuotaSource = .cache
             cursorRefreshState.lastSuccessAt = record.updatedAt
             cursorRefreshState.source = .cache
+        }
+        if let record = quotaCache.antigravity {
+            antigravityQuota = record.snapshot
+            antigravityQuotaSource = .cache
+            antigravityRefreshState.lastSuccessAt = record.updatedAt
+            antigravityRefreshState.source = .cache
         }
         for (id, record) in quotaCache.importedCodex ?? [:] {
             importedCodexQuotas[id] = record.snapshot
@@ -618,6 +646,7 @@ final class AppState {
                 showCodex: settings.showCodex,
                 showClaude: settings.showClaude,
                 showCursor: settings.showCursor,
+                showAntigravity: settings.showAntigravity,
                 language: settings.resolvedLanguage == .zh ? "zh" : "en"
             )
         )
@@ -648,6 +677,28 @@ final class AppState {
             app: .claude,
             kind: .claudePrimary,
             snapshot: snapshot,
+            sampledAt: sampledAt
+        )
+    }
+
+    private func recordAntigravityQuotaHistory(snapshot: QuotaSnapshot, sampledAt: Date) {
+        recordQuotaHistory(
+            accountKey: QuotaHistoryAccountKey.antigravityPrimary(),
+            app: .antigravity,
+            kind: .antigravityPrimary,
+            snapshot: snapshot,
+            sampledAt: sampledAt
+        )
+        // 3P 组单独一条曲线:把它的窗口放进 fiveHour,复用同一套记录逻辑。
+        guard let thirdParty = snapshot.otherModels else { return }
+        var projected = snapshot
+        projected.fiveHour = thirdParty
+        projected.otherModels = nil
+        recordQuotaHistory(
+            accountKey: QuotaHistoryAccountKey.antigravityThirdParty(),
+            app: .antigravity,
+            kind: .antigravityThirdParty,
+            snapshot: projected,
             sampledAt: sampledAt
         )
     }
@@ -838,6 +889,27 @@ final class AppState {
         saveQuotaCache()
     }
 
+    /// Antigravity 没有本地凭据可读,只探测 Gemini 桌面版拉起的 hub 是否在运行。
+    private func detectAntigravityHub() async {
+        antigravityHubRunning = await Task.detached(priority: .utility) {
+            AntigravityHub.isRunning()
+        }.value
+    }
+
+    private func antigravityIdentityChanged(previous: AntigravityAccount?, next: AntigravityAccount) -> Bool {
+        guard let previous, let a = previous.email, let b = next.email else { return false }
+        return a != b
+    }
+
+    private func resetAntigravityQuotaState() {
+        antigravityQuota = nil
+        antigravityQuotaSource = nil
+        antigravityQuotaError = nil
+        antigravityRefreshState = QuotaRefreshState()
+        quotaCache.antigravity = nil
+        saveQuotaCache()
+    }
+
     private func loadCodexQuota(reason: QuotaRefreshReason) async {
         guard beginCodexRefresh(reason: reason) else { return }
         defer { codexRefreshState.inFlight = false }
@@ -965,12 +1037,100 @@ final class AppState {
             var stored = snapshot
             stored.planType = account.planType
             storeCursor(snapshot: stored, source: .api)
+            await loadCursorUsage(accessToken: token, reason: reason)
         case .failure(let err):
             if err.isAuthFailure {
                 markCursorFailure(QuotaError.tokenExpired(.cursor).description, error: err)
             } else {
                 markCursorFailure(err.description, error: err)
             }
+        }
+    }
+
+    /// 额度拉成功后顺带拉用量记录,写进「明细」的 Cursor 桶。失败只记原因,保留已有用量。
+    private func loadCursorUsage(accessToken: String, reason: QuotaRefreshReason) async {
+        let now = Date()
+        guard !cursorUsageInFlight else { return }
+        if let until = cursorUsageBackoffUntil, until > now { return }
+        let minInterval: TimeInterval = reason == .periodic ? 15 * 60 : 2 * 60
+        if let last = cursorUsageLastSuccessAt, now.timeIntervalSince(last) < minInterval { return }
+        cursorUsageInFlight = true
+        defer { cursorUsageInFlight = false }
+
+        switch await CursorUsageClient.fetch(accessToken: accessToken, now: now) {
+        case .success(let result):
+            await usageService.applyCursorUsage(result.entries, days: result.days)
+            cursorUsageLastSuccessAt = Date()
+            cursorUsageBackoffUntil = nil
+            cursorUsageError = nil
+            print("[CursorUsage 用量] events=\(result.events) entries=\(result.entries.count) days=\(result.days.count)")
+        case .failure(let err):
+            if err.isRateLimited {
+                cursorUsageBackoffUntil = Date().addingTimeInterval(rateLimitBackoff)
+            }
+            cursorUsageError = err.description
+            print("[CursorUsage 用量] 拉取失败 fetch failed: \(err.description)")
+        }
+    }
+
+    /// 账号开关关闭时不访问本地服务。hub 不在时保留上一份快照,只更新错误提示。
+    private func loadAntigravityQuota(reason: QuotaRefreshReason) async {
+        guard SettingsStore.shared.showAntigravity else { return }
+        guard beginAntigravityRefresh(reason: reason) else { return }
+        defer { antigravityRefreshState.inFlight = false }
+
+        let result = await AntigravityQuotaClient.fetch()
+        switch result {
+        case .success(let fetched):
+            antigravityHubRunning = true
+            if antigravityIdentityChanged(previous: antigravityAccount, next: fetched.account) {
+                resetAntigravityQuotaState()
+            }
+            antigravityAccount = fetched.account
+            storeAntigravity(snapshot: fetched.snapshot, source: .api)
+        case .failure(let err):
+            if case .localServiceUnavailable = err { antigravityHubRunning = false }
+            markAntigravityFailure(err.description, error: err)
+        }
+    }
+
+    private func beginAntigravityRefresh(reason: QuotaRefreshReason) -> Bool {
+        let now = Date()
+        guard !antigravityRefreshState.inFlight else { return false }
+        if let backoffUntil = antigravityRefreshState.backoffUntil, backoffUntil > now {
+            markAntigravityFailure(backoffMessage(until: backoffUntil))
+            return false
+        }
+        if reason == .periodic,
+           let lastSuccessAt = antigravityRefreshState.lastSuccessAt,
+           now.timeIntervalSince(lastSuccessAt) < minSuccessInterval
+        {
+            return false
+        }
+        antigravityRefreshState.inFlight = true
+        antigravityRefreshState.lastAttemptAt = now
+        return true
+    }
+
+    private func storeAntigravity(snapshot: QuotaSnapshot, source: QuotaSnapshotSource) {
+        let updatedAt = Date()
+        antigravityQuota = snapshot
+        antigravityQuotaSource = source
+        antigravityQuotaError = nil
+        antigravityRefreshState.lastSuccessAt = updatedAt
+        antigravityRefreshState.lastError = nil
+        antigravityRefreshState.backoffUntil = nil
+        antigravityRefreshState.source = source
+        quotaCache.antigravity = QuotaCacheRecord(snapshot: snapshot, source: source, updatedAt: updatedAt)
+        saveQuotaCache()
+        recordAntigravityQuotaHistory(snapshot: snapshot, sampledAt: updatedAt)
+    }
+
+    private func markAntigravityFailure(_ message: String, error: QuotaError? = nil) {
+        antigravityQuotaError = message
+        antigravityRefreshState.lastError = message
+        if error?.isRateLimited == true {
+            antigravityRefreshState.backoffUntil = Date().addingTimeInterval(rateLimitBackoff)
         }
     }
 
@@ -1115,6 +1275,7 @@ final class AppState {
         } else {
             print("[Credentials 凭据] Cursor 未加载: error=\(cursorError ?? "unknown")")
         }
+        print("[Credentials 凭据] Antigravity: hubRunning=\(antigravityHubRunning)")
     }
 
     private func logQuotaSummary() {
@@ -1137,6 +1298,13 @@ final class AppState {
         } else {
             print("[Quota 额度] Cursor 拉取失败: error=\(cursorQuotaError ?? "unknown")")
         }
+        if !SettingsStore.shared.showAntigravity {
+            print("[Quota 额度] Antigravity 未启用")
+        } else if let q = antigravityQuota {
+            print("[Quota 额度] Antigravity: source=\(antigravityQuotaSource?.rawValue ?? "—") plan=\(q.planType ?? "—") \(format(q))")
+        } else {
+            print("[Quota 额度] Antigravity 拉取失败: error=\(antigravityQuotaError ?? "unknown")")
+        }
     }
 
     private func format(_ q: QuotaSnapshot) -> String {
@@ -1144,7 +1312,8 @@ final class AppState {
             q.fiveHour.map { "5h=\(format(window: $0))" },
             q.weekly.map { "1w=\(format(window: $0))" },
             q.billingCycle.map { "cycle=\(format(window: $0))" },
-            q.onDemand.map { "ondemand=\(format(window: $0))" }
+            q.onDemand.map { "ondemand=\(format(window: $0))" },
+            q.otherModels.map { "other=\(format(window: $0))" }
         ].compactMap { $0 }
         return parts.joined(separator: " ")
     }
