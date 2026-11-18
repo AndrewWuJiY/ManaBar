@@ -420,10 +420,17 @@ struct StatsView: View {
 
     private var breakdownFooterRow: some View {
         let totals = currentTotalsAll
+        let rowCount = filteredBuckets.count
+        // 未定价行的花费按 0 计入合计,这里标出行数,避免把合计当成全部花费。
+        let unpricedCount = filteredBuckets.filter { !$0.isPriced }.count
+        let label = unpricedCount > 0
+            ? "\(tr("Total", "合计")) · \(rowCount) \(tr("rows", "行")) · \(unpricedCount) \(tr("unpriced", "行未定价"))"
+            : "\(tr("Total", "合计")) · \(rowCount) \(tr("rows", "行"))"
         return HStack(spacing: 0) {
-            Text("\(tr("Total", "合计")) · \(breakdownRows.count) \(tr("rows", "行"))")
+            Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
                 .frame(width: 182, alignment: .leading)
             Spacer(minLength: 0)
             breakdownTokenCell(totals.inputTokens, width: 72)
@@ -435,6 +442,9 @@ struct StatsView: View {
                 .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
                 .frame(width: 92, alignment: .trailing)
+                .help(unpricedCount > 0
+                      ? tr("Priced rows only. Unpriced rows count as $0.", "只含已计价的行，未定价的行按 $0 计。")
+                      : "")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -914,10 +924,11 @@ struct StatsView: View {
                 .monospacedDigit()
                 .foregroundStyle(.primary)
             if let delta {
+                // 花费 / token 涨跌没有好坏之分,用中性色,只靠箭头表达方向。
                 Text(formatSpendDelta(delta))
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(delta > 0 ? Color.green : Color.red)
+                    .foregroundStyle(.secondary)
             } else {
                 Color.clear.frame(height: 14)
             }
@@ -960,7 +971,8 @@ struct StatsView: View {
     }
 
     private var shareBar: some View {
-        let parts = spendShares
+        // 0 花费的服务不画色段(否则最小宽度会让它露出一小截);图例里仍保留 `$0.00 · 0%`。
+        let parts = spendShares.filter { $0.value > 0 }
         let total = parts.reduce(0) { $0 + $1.value }
         return Group {
             if total <= 0 {
@@ -2076,7 +2088,7 @@ private struct QuotaTimelineChart: View {
                 yEnd: .value("Remaining", point.value)
             )
             .foregroundStyle(tint.opacity(0.12))
-            .interpolationMethod(.linear)
+            .interpolationMethod(.stepEnd)
 
             LineMark(
                 x: .value("Time", point.date),
@@ -2084,7 +2096,7 @@ private struct QuotaTimelineChart: View {
             )
             .foregroundStyle(tint)
             .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-            .interpolationMethod(.linear)
+            .interpolationMethod(.stepEnd)
         }
         .chartXScale(domain: xDomain)
         .chartYScale(domain: 0...100)
