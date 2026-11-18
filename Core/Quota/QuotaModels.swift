@@ -46,6 +46,13 @@ struct QuotaWindow: Sendable, Equatable, Codable {
     var remainingPercent: Double {
         max(0, min(100, 100 - usedPercent))
     }
+
+    /// 窗口长度不超过 8 天时按「周额度」称呼。Cursor 部分套餐的账期就是一周,
+    /// 写成「账期」容易被当成按月;拿不到窗口长度时返回 false,仍叫账期。
+    var isWeekLong: Bool {
+        guard let windowSeconds, windowSeconds > 0 else { return false }
+        return windowSeconds <= 8 * 86_400
+    }
 }
 
 struct QuotaSnapshot: Sendable, Equatable, Codable {

@@ -126,6 +126,12 @@ final class SettingsStore {
     var floatingShowCursor: Bool { didSet { defaults.set(floatingShowCursor, forKey: Keys.floatingShowCursor) } }
     var floatingShowAntigravity: Bool { didSet { defaults.set(floatingShowAntigravity, forKey: Keys.floatingShowAntigravity) } }
     var floatingShowReset: Bool { didSet { defaults.set(floatingShowReset, forKey: Keys.floatingShowReset) } }
+    /// 桌面小组件自己的行开关。默认全开,实际显示还要与账号页总开关取与,升级后内容不变。
+    var widgetShowCodex: Bool { didSet { defaults.set(widgetShowCodex, forKey: Keys.widgetShowCodex) } }
+    var widgetShowClaude: Bool { didSet { defaults.set(widgetShowClaude, forKey: Keys.widgetShowClaude) } }
+    var widgetShowCursor: Bool { didSet { defaults.set(widgetShowCursor, forKey: Keys.widgetShowCursor) } }
+    var widgetShowAntigravity: Bool { didSet { defaults.set(widgetShowAntigravity, forKey: Keys.widgetShowAntigravity) } }
+    var widgetShowReset: Bool { didSet { defaults.set(widgetShowReset, forKey: Keys.widgetShowReset) } }
 
     /// 全局快捷键 ⌃⌥F 显示/隐藏悬浮窗（Carbon HotKey,后台可用,见 Core/HotKey.swift）
     var floatingHotkeyEnabled: Bool {
@@ -203,6 +209,11 @@ final class SettingsStore {
         floatingShowCursor = defaults.object(forKey: Keys.floatingShowCursor) as? Bool ?? true
         floatingShowAntigravity = defaults.object(forKey: Keys.floatingShowAntigravity) as? Bool ?? true
         floatingShowReset = defaults.object(forKey: Keys.floatingShowReset) as? Bool ?? true
+        widgetShowCodex = defaults.object(forKey: Keys.widgetShowCodex) as? Bool ?? true
+        widgetShowClaude = defaults.object(forKey: Keys.widgetShowClaude) as? Bool ?? true
+        widgetShowCursor = defaults.object(forKey: Keys.widgetShowCursor) as? Bool ?? true
+        widgetShowAntigravity = defaults.object(forKey: Keys.widgetShowAntigravity) as? Bool ?? true
+        widgetShowReset = defaults.object(forKey: Keys.widgetShowReset) as? Bool ?? true
         floatingHotkeyEnabled = defaults.object(forKey: Keys.floatingHotkeyEnabled) as? Bool ?? true
         // 刷新
         let qiRaw = defaults.string(forKey: Keys.quotaInterval) ?? QuotaIntervalChoice.m2.rawValue
@@ -238,6 +249,11 @@ final class SettingsStore {
     var effectiveFloatingShowClaude: Bool { showClaude && floatingShowClaude }
     var effectiveFloatingShowCursor: Bool { showCursor && floatingShowCursor }
     var effectiveFloatingShowAntigravity: Bool { showAntigravity && floatingShowAntigravity }
+
+    var effectiveWidgetShowCodex: Bool { showCodex && widgetShowCodex }
+    var effectiveWidgetShowClaude: Bool { showClaude && widgetShowClaude }
+    var effectiveWidgetShowCursor: Bool { showCursor && widgetShowCursor }
+    var effectiveWidgetShowAntigravity: Bool { showAntigravity && widgetShowAntigravity }
 
     /// 把 `appLanguage` 解析为最终渲染语言。`.system` 看系统首选语言是否以 `zh` 开头。
     /// 不用 `Locale.current`:它返回的是 App 当前生效的本地化语言,工程未添加中文资源时会回退到开发语言 `en`,
@@ -331,6 +347,11 @@ final class SettingsStore {
         static let floatingShowCursor = "manabar.settings.floatingShowCursor"
         static let floatingShowAntigravity = "manabar.settings.floatingShowAntigravity"
         static let floatingShowReset = "manabar.settings.floatingShowReset"
+        static let widgetShowCodex = "manabar.settings.widgetShowCodex"
+        static let widgetShowClaude = "manabar.settings.widgetShowClaude"
+        static let widgetShowCursor = "manabar.settings.widgetShowCursor"
+        static let widgetShowAntigravity = "manabar.settings.widgetShowAntigravity"
+        static let widgetShowReset = "manabar.settings.widgetShowReset"
         static let floatingHotkeyEnabled = "manabar.settings.floatingHotkeyEnabled"
         static let quotaInterval = "manabar.settings.quotaInterval"
         static let usageInterval = "manabar.settings.usageInterval"

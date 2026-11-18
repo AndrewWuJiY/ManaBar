@@ -14,6 +14,7 @@ struct SettingsRootView: View {
         case accounts
         case menuBar
         case floating
+        case widget
         case refresh
         case general
 
@@ -22,6 +23,7 @@ struct SettingsRootView: View {
             case .accounts: return "Accounts"
             case .menuBar: return "Menu Bar"
             case .floating: return "Floating HUD"
+            case .widget: return "Widget"
             case .refresh: return "Refresh"
             case .general: return "General"
             }
@@ -32,6 +34,7 @@ struct SettingsRootView: View {
             case .accounts: return "账号"
             case .menuBar: return "菜单栏"
             case .floating: return "悬浮窗"
+            case .widget: return "小组件"
             case .refresh: return "刷新"
             case .general: return "通用"
             }
@@ -42,6 +45,7 @@ struct SettingsRootView: View {
             case .accounts: return "person"
             case .menuBar: return "menubar.rectangle"
             case .floating: return "macwindow"
+            case .widget: return "square.grid.2x2"
             case .refresh: return "arrow.clockwise"
             case .general: return "gearshape"
             }
@@ -52,8 +56,9 @@ struct SettingsRootView: View {
         @Bindable var settings = SettingsStore.shared
 
         HStack(spacing: 0) {
+            // 与用量统计页侧栏同宽,两个标签页切换时分隔线不跳。
             settingsSidebar
-                .frame(width: 200)
+                .frame(width: 224)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -64,6 +69,8 @@ struct SettingsRootView: View {
                         menuBarGroup(settings: settings)
                     case .floating:
                         floatingGroup(settings: settings)
+                    case .widget:
+                        widgetGroup(settings: settings)
                     case .refresh:
                         refreshGroup(settings: settings)
                     case .general:
@@ -250,6 +257,20 @@ struct SettingsRootView: View {
             desc: "What appears next to the icon.",
             chineseDesc: "图标旁显示什么"
         ) {
+            SettingsPreview(
+                note: "Live data, updates as you change the options below.",
+                chineseNote: "实时数据,改下面的选项会立即更新"
+            ) {
+                // 与菜单栏同一个视图,模板图在这里跟随主文字色,浅色 / 深色下与菜单栏观感一致。
+                MenuBarLabel()
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    )
+            }
+            Divider()
             PrefsRow(label: "Show Codex", chinese: "显示 Codex") {
                 Toggle("", isOn: Binding(get: { settings.menuBarShowCodex }, set: { settings.menuBarShowCodex = $0 }))
                     .labelsHidden()
@@ -265,8 +286,8 @@ struct SettingsRootView: View {
             PrefsRow(
                 label: "Show Cursor",
                 chinese: "显示 Cursor",
-                desc: "Billing-cycle percent. Ignores the 5H / WK picker.",
-                chineseDesc: "显示账期剩余,不跟 5H / WK 切换"
+                desc: "Always the billing-cycle percent, whatever the quota period.",
+                chineseDesc: "始终显示账期剩余,不跟额度周期切换"
             ) {
                 Toggle("", isOn: Binding(get: { settings.menuBarShowCursor }, set: { settings.menuBarShowCursor = $0 }))
                     .labelsHidden()
@@ -277,8 +298,8 @@ struct SettingsRootView: View {
             PrefsRow(
                 label: "Show Antigravity",
                 chinese: "显示 Antigravity",
-                desc: "Gemini models' 5-hour percent. Ignores the 5H / WK picker.",
-                chineseDesc: "显示 Gemini 模型 5 小时剩余,不跟 5H / WK 切换"
+                desc: "Always the Gemini models' 5-hour percent, whatever the quota period.",
+                chineseDesc: "始终显示 Gemini 模型 5 小时剩余,不跟额度周期切换"
             ) {
                 Toggle("", isOn: Binding(get: { settings.menuBarShowAntigravity }, set: { settings.menuBarShowAntigravity = $0 }))
                     .labelsHidden()
@@ -304,8 +325,8 @@ struct SettingsRootView: View {
                 chineseDesc: "菜单栏显示哪个窗口"
             ) {
                 Picker("", selection: Binding(get: { settings.menuBarWindow }, set: { settings.menuBarWindow = $0 })) {
-                    Text("5H").tag(MenuBarWindowChoice.fiveHour)
-                    Text("WK").tag(MenuBarWindowChoice.weekly)
+                    Text(tr("5-hour", "5 小时")).tag(MenuBarWindowChoice.fiveHour)
+                    Text(tr("Weekly", "周额度")).tag(MenuBarWindowChoice.weekly)
                     Text(tr("Both", "都显示")).tag(MenuBarWindowChoice.both)
                 }
                 .labelsHidden()
@@ -324,6 +345,20 @@ struct SettingsRootView: View {
             desc: "A small always-on-top window pinned to your desktop.",
             chineseDesc: "桌面常驻的小悬浮窗"
         ) {
+            SettingsPreview(
+                note: settings.floatingEnabled
+                    ? "Live data, updates as you change the options below."
+                    : "The floating window is off. Set up the rows now; they apply when you turn it on.",
+                chineseNote: settings.floatingEnabled
+                    ? "实时数据,改下面的选项会立即更新"
+                    : "悬浮窗已关闭,可以先配好显示哪些行,打开后按这里生效"
+            ) {
+                // 与桌面悬浮窗同一个视图;预览不响应右键菜单(那里有「关闭悬浮窗」)。
+                FloatingContentView(settings: settings)
+                    .allowsHitTesting(false)
+                    .opacity(settings.floatingEnabled ? 1 : 0.6)
+            }
+            Divider()
             PrefsRow(label: "Show floating window", chinese: "显示悬浮窗") {
                 Toggle("", isOn: Binding(
                     get: { settings.floatingEnabled },
@@ -361,7 +396,6 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(.green)
-                .disabled(!settings.floatingEnabled)
             }
             PrefsRow(label: "Show Claude row", chinese: "显示 Claude 行") {
                 Toggle("", isOn: Binding(
@@ -374,7 +408,6 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(.green)
-                .disabled(!settings.floatingEnabled)
             }
             PrefsRow(label: "Show Cursor row", chinese: "显示 Cursor 行") {
                 Toggle("", isOn: Binding(
@@ -387,7 +420,7 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(.green)
-                .disabled(!settings.floatingEnabled || !settings.showCursor)
+                .disabled(!settings.showCursor)
             }
             PrefsRow(label: "Show Antigravity row", chinese: "显示 Antigravity 行") {
                 Toggle("", isOn: Binding(
@@ -400,7 +433,7 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(.green)
-                .disabled(!settings.floatingEnabled || !settings.showAntigravity)
+                .disabled(!settings.showAntigravity)
             }
             PrefsRow(label: "Show 5h reset time", chinese: "显示 5h 重置时间") {
                 Toggle("", isOn: Binding(
@@ -413,9 +446,117 @@ struct SettingsRootView: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .tint(.green)
-                .disabled(!settings.floatingEnabled)
             }
         }
+    }
+
+    // MARK: Widget
+
+    private func widgetGroup(settings: SettingsStore) -> some View {
+        PrefsGroup(
+            title: "Desktop Widget",
+            chinese: "桌面小组件",
+            desc: "The ManaBar widget on your desktop or in Notification Center.",
+            chineseDesc: "桌面或通知中心里的 ManaBar 小组件"
+        ) {
+            SettingsPreview(
+                note: "Actual size, live data. Changes reach the widget right away.",
+                chineseNote: "实际尺寸、实时数据,改下面的选项会立即同步到小组件"
+            ) {
+                widgetPreview(settings: settings)
+            }
+            Divider()
+            widgetToggle(label: "Show Codex row", chinese: "显示 Codex 行",
+                         isOn: settings.widgetShowCodex, enabled: settings.showCodex) {
+                settings.widgetShowCodex = $0
+            }
+            widgetToggle(label: "Show Claude row", chinese: "显示 Claude 行",
+                         isOn: settings.widgetShowClaude, enabled: settings.showClaude) {
+                settings.widgetShowClaude = $0
+            }
+            widgetToggle(label: "Show Cursor row", chinese: "显示 Cursor 行",
+                         isOn: settings.widgetShowCursor, enabled: settings.showCursor) {
+                settings.widgetShowCursor = $0
+            }
+            widgetToggle(label: "Show Antigravity row", chinese: "显示 Antigravity 行",
+                         isOn: settings.widgetShowAntigravity, enabled: settings.showAntigravity) {
+                settings.widgetShowAntigravity = $0
+            }
+            widgetToggle(label: "Show reset time", chinese: "显示重置时间",
+                         isOn: settings.widgetShowReset, enabled: true) {
+                settings.widgetShowReset = $0
+            }
+            Divider()
+            // 系统不允许 App 替用户把小组件放到桌面,只能说明在哪里添加。
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 10.5))
+                Text(tr(
+                    "To add it, right-click the desktop, choose Edit Widgets, and search for ManaBar.",
+                    "添加方法:在桌面右键 → 编辑小组件,搜索 ManaBar"
+                ))
+                .font(.system(size: 11))
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.tertiary)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+        }
+    }
+
+    /// 行开关:账号页关掉的服务置灰(小组件本来就不会显示它)。改动后立即写共享状态并刷新小组件。
+    private func widgetToggle(
+        label: String,
+        chinese: String,
+        isOn: Bool,
+        enabled: Bool,
+        set: @escaping (Bool) -> Void
+    ) -> some View {
+        PrefsRow(label: label, chinese: chinese) {
+            Toggle("", isOn: Binding(
+                get: { isOn },
+                set: { newValue in
+                    set(newValue)
+                    appState.publishWidgetState(force: true)
+                }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(.green)
+            .disabled(!enabled)
+        }
+    }
+
+    /// 与桌面小组件同一份内容视图(Shared/WidgetQuotaView.swift),按 systemMedium 尺寸、
+    /// 同样的内边距画,外面一层系统小组件观感的圆角底。
+    private func widgetPreview(settings: SettingsStore) -> some View {
+        let payload = WidgetQuotaPayload(
+            codex: appState.codexQuota?.monitoredWindow(),
+            claude: appState.claudeQuota?.monitoredWindow(),
+            cursor: appState.cursorQuota?.monitoredWindow(),
+            antigravity: appState.antigravityQuota?.monitoredWindow(),
+            showCodex: settings.effectiveWidgetShowCodex,
+            showClaude: settings.effectiveWidgetShowClaude,
+            showCursor: settings.effectiveWidgetShowCursor,
+            showAntigravity: settings.effectiveWidgetShowAntigravity,
+            showReset: settings.widgetShowReset
+        )
+        return TimelineView(.periodic(from: .now, by: 60)) { context in
+            WidgetQuotaContent(payload: payload, now: context.date, zh: L10n.current == .zh)
+                .padding(.horizontal, WidgetQuotaLayout.horizontalPadding)
+                .padding(.vertical, WidgetQuotaLayout.verticalPadding)
+                .frame(width: WidgetQuotaLayout.mediumSize.width, height: WidgetQuotaLayout.mediumSize.height)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(.fill.tertiary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: Refresh
@@ -642,6 +783,33 @@ private struct PrefsGroup<Content: View>: View {
             .ccPanel(cornerRadius: 10)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+    }
+}
+
+// MARK: - SettingsPreview
+
+/// 设置分组顶部的实时预览:按实际尺寸绘制菜单栏 / 悬浮窗,改选项立即更新。
+private struct SettingsPreview<Content: View>: View {
+    let note: String
+    let chineseNote: String
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 8) {
+            content()
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+            Text(tr(note, chineseNote))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.025))
+        .accessibilityElement(children: .combine)
     }
 }
 

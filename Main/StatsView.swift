@@ -194,12 +194,15 @@ struct StatsView: View {
     @State private var customTo: Date = Calendar.current.startOfDay(for: Date())
     @State private var breakdownSortColumn: BreakdownColumn = .date
     @State private var breakdownSortAscending: Bool = false
+    /// 时间轴看哪个窗口。选 5 小时时,没有 5H 限制的服务仍显示周额度。
+    @State private var timelineWindow: QuotaHistoryWindowKind = .fiveHour
 
     var body: some View {
         let settings = SettingsStore.shared
         HStack(spacing: 0) {
+            // 侧栏数字带周期标签(如「周 49%」)后,200pt 放不下「Claude Code」「Antigravity」全名。
             sidebar
-                .frame(width: 200)
+                .frame(width: 224)
 
             Divider()
 
@@ -524,11 +527,13 @@ struct StatsView: View {
                     serviceFilter = .all
                 }
                 ForEach(enabledFilters, id: \.self) { item in
+                    let quota = sidebarQuota(item)
                     sidebarItem(
                         english: item.englishLabel,
                         chinese: item.chineseLabel,
                         tint: item.tint,
-                        trailing: sidebarPercent(item),
+                        trailing: quota.text,
+                        trailingAlert: quota.remaining,
                         active: serviceFilter == item
                     ) {
                         serviceFilter = item
@@ -566,10 +571,16 @@ struct StatsView: View {
         chinese: String,
         tint: Color? = nil,
         trailing: String? = nil,
+        trailingAlert remaining: Double? = nil,
         active: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        // 剩余低于 20% 时数字走状态色(橙 / 红),扫一眼就能看到哪个服务快用完了。
+        let low = remaining.map { $0 < 20 } ?? false
+        let trailingColor: Color = active
+            ? Color.white.opacity(0.88)
+            : (low ? statusColor(remainingPercent: remaining, tint: .secondary) : Color.secondary)
+        return Button(action: action) {
             HStack(spacing: 8) {
                 if let tint {
                     ServiceMark(color: active ? .white : tint, size: 8)
@@ -582,14 +593,16 @@ struct StatsView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(active ? Color.white : Color.primary)
                     .lineLimit(1)
+                    .layoutPriority(1)
 
                 Spacer(minLength: 6)
 
                 if let trailing {
                     Text(trailing)
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: low ? .semibold : .regular))
                         .monospacedDigit()
-                        .foregroundStyle(active ? Color.white.opacity(0.88) : Color.secondary)
+                        .foregroundStyle(trailingColor)
+                        .lineLimit(1)
                 }
             }
             .padding(.vertical, 5)
@@ -793,7 +806,12 @@ struct StatsView: View {
             detail: primary.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
             remaining: primary?.remainingPercent,
             meter: weekly.map {
-                .init(label: tr("Weekly left", "周额度剩余"), detail: formatResetHint($0.resetsAt), percent: $0.remainingPercent)
+                .init(
+                    label: tr("Weekly left", "周额度剩余"),
+                    detail: formatResetHint($0.resetsAt),
+                    percent: $0.remainingPercent,
+                    onShowHistory: { showWeeklyHistory(filter) }
+                )
             }
         )
         return QuotaHeroCard(
@@ -811,7 +829,9 @@ struct StatsView: View {
         let cycle = appState.cursorQuota?.displayBillingCycle()
         let onDemand = appState.cursorQuota?.displayOnDemand()
         let column = QuotaHeroCard.Column(
-            title: cursorUnsupported ? tr("Unsupported", "暂不支持") : tr("Billing cycle left", "账期剩余"),
+            title: cursorUnsupported
+                ? tr("Unsupported", "暂不支持")
+                : (cycle?.isWeekLong == true ? tr("Weekly left", "周额度剩余") : tr("Billing cycle left", "账期剩余")),
             detail: cycle.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
             remaining: cycle?.remainingPercent,
             meter: onDemand.map {
@@ -842,7 +862,12 @@ struct StatsView: View {
                 detail: fiveHour.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
                 remaining: fiveHour?.remainingPercent,
                 meter: weekly.map {
-                    .init(label: tr("Weekly left", "周额度剩余"), detail: formatResetHint($0.resetsAt), percent: $0.remainingPercent)
+                    .init(
+                        label: tr("Weekly left", "周额度剩余"),
+                        detail: formatResetHint($0.resetsAt),
+                        percent: $0.remainingPercent,
+                        onShowHistory: { showWeeklyHistory(.antigravity) }
+                    )
                 }
             )
         }
@@ -1087,16 +1112,26 @@ struct StatsView: View {
                 Text(tr("Quota changes", "额度变化"))
                     .font(.system(size: 18, weight: .semibold))
                 Text(tr(
-                    "Dots mark quota changes; the line runs on to now. 5H window is tracked when available, weekly otherwise.",
-                    "圆点是额度变化的时间点,线一直延续到现在。有 5H 额度时监测 5H,否则监测周额度。"
+                    "Dots mark quota changes; the line runs on to now. Under 5-hour, services without a 5-hour cap show weekly.",
+                    "圆点是额度变化的时间点,线一直延续到现在。选 5 小时时,没有 5 小时限制的服务显示周额度。"
                 ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text(timelineDateLabel)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+            VStack(alignment: .trailing, spacing: 6) {
+                Picker("", selection: $timelineWindow) {
+                    Text(tr("5-hour", "5 小时")).tag(QuotaHistoryWindowKind.fiveHour)
+                    Text(tr("Weekly", "周额度")).tag(QuotaHistoryWindowKind.weekly)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .fixedSize()
+                Text(timelineDateLabel)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1110,7 +1145,16 @@ struct StatsView: View {
 
     /// 额度历史里最早一条事件的时间(跨天留存从改动当天才开始累积)。
     private var earliestHistoryDate: Date? {
-        appState.quotaHistory.events.map(\.sampledAt).min()
+        let history = appState.quotaHistory
+        guard timelineWindow == .weekly else {
+            return history.events.map(\.sampledAt).min()
+        }
+        // 周额度从这一版起才和 5H 一起记录,按周额度自己的事件和基线起点算。
+        let eventDates = history.events.filter { $0.windowKind == .weekly }.map(\.sampledAt)
+        let sampleDates = history.lastSamples.values
+            .filter { $0.windowKind == .weekly }
+            .map { $0.trackingSince ?? $0.sampledAt }
+        return (eventDates + sampleDates).min()
     }
 
     /// 选中区间起点早于已记录的最早一天时,提示"更早还没有数据",避免误以为筛选失灵。
@@ -1214,6 +1258,7 @@ struct StatsView: View {
                 guard let other = snapshot.otherModels else { return nil }
                 var projected = snapshot
                 projected.fiveHour = other
+                projected.weekly = snapshot.otherModelsWeekly
                 return projected
             }
             if shouldShowTimelineSection(key: thirdPartyKey, snapshot: thirdParty, accountExists: false) {
@@ -1236,8 +1281,9 @@ struct StatsView: View {
         tint: Color,
         snapshot: QuotaSnapshot?
     ) -> QuotaTimelineSection {
-        let events = timelineEvents(for: key)
-        let sample = appState.quotaHistory.lastSamples[key]
+        let window = effectiveTimelineWindow(key: key, snapshot: snapshot)
+        let events = timelineEvents(for: key, window: window)
+        let sample = QuotaHistoryStore.sample(in: appState.quotaHistory, accountKey: key, window: window)
         // 曲线画到区间末尾或现在(取早的);区间整个在未来时不画尾巴。
         let (from, to) = rangeBounds
         let now = Date()
@@ -1248,8 +1294,8 @@ struct StatsView: View {
             accountKey: key,
             title: title,
             tint: tint,
-            window: sample?.windowKind ?? events.last?.windowKind ?? trackedWindowKind(snapshot),
-            currentRemaining: sample?.remainingPercent ?? roundedRemaining(snapshot),
+            window: window,
+            currentRemaining: sample?.remainingPercent ?? roundedRemaining(snapshot, window: window),
             totalDelta: events.reduce(0) { $0 + $1.deltaPercent },
             latestEventAt: events.last?.sampledAt,
             events: events,
@@ -1258,30 +1304,52 @@ struct StatsView: View {
         )
     }
 
-    /// 当前快照会被记录的窗口类型:5H 优先,无则周(与 QuotaHistoryStore.record 一致)。
-    private func trackedWindowKind(_ snapshot: QuotaSnapshot?) -> QuotaHistoryWindowKind? {
-        guard let snapshot else { return nil }
-        if snapshot.fiveHour != nil { return .fiveHour }
-        if snapshot.weekly != nil { return .weekly }
-        return nil
+    /// 这个账号在时间轴上实际显示的窗口:选周额度就是周;选 5 小时时,
+    /// 没有 5H 窗口(无 5 小时限制)的服务退回周额度,与记录逻辑一致。
+    private func effectiveTimelineWindow(key: String, snapshot: QuotaSnapshot?) -> QuotaHistoryWindowKind {
+        guard timelineWindow == .fiveHour else { return .weekly }
+        if let snapshot {
+            return snapshot.fiveHourUnlimited ? .weekly : .fiveHour
+        }
+        let history = appState.quotaHistory
+        if QuotaHistoryStore.sample(in: history, accountKey: key, window: .fiveHour) == nil,
+           QuotaHistoryStore.sample(in: history, accountKey: key, window: .weekly) != nil {
+            return .weekly
+        }
+        return .fiveHour
     }
 
     private func shouldShowTimelineSection(key: String, snapshot: QuotaSnapshot?, accountExists: Bool) -> Bool {
-        accountExists || snapshot != nil || appState.quotaHistory.lastSamples[key] != nil || !timelineEvents(for: key).isEmpty
+        let history = appState.quotaHistory
+        return accountExists
+            || snapshot != nil
+            || QuotaHistoryStore.sample(in: history, accountKey: key, window: .fiveHour) != nil
+            || QuotaHistoryStore.sample(in: history, accountKey: key, window: .weekly) != nil
+            || history.events.contains { $0.accountKey == key }
     }
 
-    private func timelineEvents(for key: String) -> [QuotaChangeEvent] {
+    private func timelineEvents(for key: String, window: QuotaHistoryWindowKind) -> [QuotaChangeEvent] {
         let (from, to) = rangeBounds
         return appState.quotaHistory.events
-            .filter { $0.accountKey == key && $0.sampledAt >= from && $0.sampledAt < to }
+            .filter { $0.accountKey == key && $0.windowKind == window && $0.sampledAt >= from && $0.sampledAt < to }
             .sorted { $0.sampledAt < $1.sampledAt }
     }
 
-    private func roundedRemaining(_ snapshot: QuotaSnapshot?) -> Int? {
-        // 与记录逻辑一致:5H 优先,无 5H 窗口时回退周额度。
-        guard let remaining = snapshot?.fiveHour?.remainingPercent
-            ?? snapshot?.weekly?.remainingPercent else { return nil }
+    private func roundedRemaining(_ snapshot: QuotaSnapshot?, window: QuotaHistoryWindowKind) -> Int? {
+        let source = window == .fiveHour ? snapshot?.fiveHour : snapshot?.weekly
+        guard let remaining = source?.remainingPercent else { return nil }
         return max(0, min(100, Int(remaining.rounded())))
+    }
+
+    /// 从概览的周额度条跳过来:只看这个服务的周额度曲线。
+    /// 今天 / 昨天太短,看不出周额度是哪天掉下来的,改成近 7 天。
+    private func showWeeklyHistory(_ filter: StatsServiceFilter) {
+        serviceFilter = filter
+        timelineWindow = .weekly
+        if range == .today || range == .yesterday {
+            range = .last7
+        }
+        viewMode = .timeline
     }
 
     private func importedCodexTimelineTitle(_ account: ImportedCodexAccount, index: Int) -> String {
@@ -1367,22 +1435,32 @@ struct StatsView: View {
         }
     }
 
-    private func sidebarPercent(_ filter: StatsServiceFilter) -> String {
-        let snapshot: QuotaSnapshot?
+    /// 侧栏数字:带周期标签,取几个窗口里剩得最少的那个。
+    /// 5 小时还剩 73% 但周额度只剩 3% 时显示「周 3%」,不会被 5 小时的数字盖住。
+    private func sidebarQuota(_ filter: StatsServiceFilter) -> (text: String?, remaining: Double?) {
+        let fiveHour = tr("5h", "5h")
+        let weekly = tr("Wk", "周")
+        let candidates: [(label: String, window: QuotaWindow?)]
         switch filter {
         case .all:
-            return ""
+            return (nil, nil)
         case .codex:
-            snapshot = appState.codexQuota
+            candidates = [(fiveHour, appState.codexQuota?.displayFiveHour()), (weekly, appState.codexQuota?.displayWeekly())]
         case .claude:
-            snapshot = appState.claudeQuota
+            candidates = [(fiveHour, appState.claudeQuota?.displayFiveHour()), (weekly, appState.claudeQuota?.displayWeekly())]
         case .cursor:
-            snapshot = appState.cursorQuota
+            let cycle = appState.cursorQuota?.displayBillingCycle()
+            candidates = [(cycle?.isWeekLong == true ? weekly : tr("Cycle", "账期"), cycle)]
         case .antigravity:
-            snapshot = appState.antigravityQuota
+            // 与菜单栏主数字一致,看 Gemini 组。
+            candidates = [(fiveHour, appState.antigravityQuota?.displayFiveHour()), (weekly, appState.antigravityQuota?.displayWeekly())]
         }
-        guard let window = snapshot?.monitoredWindow() else { return "—" }
-        return "\(Int(window.remainingPercent.rounded()))%"
+        // 同值时保留在前的 5h。
+        let tightest = candidates
+            .compactMap { item in item.window.map { (label: item.label, remaining: $0.remainingPercent) } }
+            .min { $0.remaining < $1.remaining }
+        guard let tightest else { return ("—", nil) }
+        return ("\(tightest.label) \(Int(tightest.remaining.rounded()))%", tightest.remaining)
     }
 
     private func focus(_ filter: StatsServiceFilter) {
@@ -1616,6 +1694,8 @@ private struct QuotaHeroCard: View {
         var label: String
         var detail: String?
         var percent: Double
+        /// 有值时整条可点,跳到时间轴看这个窗口的变化(周额度条用)。
+        var onShowHistory: (() -> Void)? = nil
     }
 
     let title: String
@@ -1627,27 +1707,30 @@ private struct QuotaHeroCard: View {
     let columns: [Column]
     let action: () -> Void
 
+    // 卡片整体用点按手势而不是 Button:里面的周额度条是独立按钮,嵌在 Button 里点击会被外层吃掉。
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
-                        if index > 0 {
-                            Divider()
-                                .padding(.horizontal, 14)
-                        }
-                        columnView(column)
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
+                    if index > 0 {
+                        Divider()
+                            .padding(.horizontal, 14)
                     }
+                    columnView(column)
                 }
-                .padding(.top, 14)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .ccPanel(cornerRadius: 12)
+            .padding(.top, 14)
         }
-        .buttonStyle(.plain)
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ccPanel(cornerRadius: 12)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
         .pointingHandCursor()
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: Text(tr("Show only this service", "只看这个服务")), action)
     }
 
     private var header: some View {
@@ -1726,7 +1809,22 @@ private struct QuotaHeroCard: View {
         return statusColor(remainingPercent: remaining, tint: tint)
     }
 
+    @ViewBuilder
     private func meterView(_ meter: Meter) -> some View {
+        if let open = meter.onShowHistory {
+            Button(action: open) {
+                meterBody(meter, linked: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .accessibilityHint(Text(tr("Shows how this quota changed", "查看这个额度的变化")))
+        } else {
+            meterBody(meter, linked: false)
+        }
+    }
+
+    private func meterBody(_ meter: Meter, linked: Bool) -> some View {
         let color = statusColor(remainingPercent: meter.percent, tint: tint)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -1746,6 +1844,12 @@ private struct QuotaHeroCard: View {
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
+                if linked {
+                    // 提示这条能点:跳到时间轴看周额度变化。
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
             }
             ProgressBar(value: meter.percent / 100, tint: color, height: 5)
         }
@@ -2071,13 +2175,55 @@ private struct QuotaTimelineChart: View {
         return lo.addingTimeInterval(-pad)...hi.addingTimeInterval(pad)
     }
 
-    /// 跨天区间:X 轴与浮层显示日期而非纯时刻。
-    private var multiDay: Bool {
-        !Calendar.current.isDate(xDomain.lowerBound, inSameDayAs: xDomain.upperBound)
+    /// X 轴刻度。按跨度挑一个整齐的步长(10 分钟 … 30 天),对齐到整点 / 整天,最多 6 个。
+    /// 不用 `.automatic`:它会给出 12:38 这类不整齐的时刻;也不再按「domain 首尾是否同一天」
+    /// 判断日期模式——首尾的 4% padding 越过 0 点时,单日区间会被误判成跨天,每个刻度都写成同一天。
+    /// 离首尾太近的刻度去掉,避免标签被裁成「1…」。
+    private var axisTicks: (dates: [Date], dateMode: Bool) {
+        let lo = xDomain.lowerBound
+        let hi = xDomain.upperBound
+        let span = hi.timeIntervalSince(lo)
+        guard span > 0 else { return ([], false) }
+        let minute: TimeInterval = 60
+        let hour: TimeInterval = 3600
+        let day: TimeInterval = 86400
+        let steps: [TimeInterval] = [
+            10 * minute, 15 * minute, 30 * minute,
+            hour, 2 * hour, 3 * hour, 4 * hour, 6 * hour, 12 * hour,
+            day, 2 * day, 7 * day, 14 * day, 30 * day
+        ]
+        let step = steps.first { span / $0 <= 6 } ?? 30 * day
+        let calendar = Calendar.current
+        var tick = calendar.startOfDay(for: lo)
+        if step < day {
+            // 步长整除 24 小时,从当天 0 点起累加即是整点刻度。
+            let offset = lo.timeIntervalSince(tick)
+            tick = tick.addingTimeInterval((offset / step).rounded(.up) * step)
+        } else {
+            while tick < lo {
+                tick = calendar.date(byAdding: .day, value: 1, to: tick) ?? hi
+            }
+        }
+        let first = lo.addingTimeInterval(span * 0.03)
+        let last = hi.addingTimeInterval(-span * 0.06)
+        var dates: [Date] = []
+        while tick <= hi {
+            if tick >= first && tick <= last { dates.append(tick) }
+            if step < day {
+                tick = tick.addingTimeInterval(step)
+            } else {
+                tick = calendar.date(byAdding: .day, value: Int(step / day), to: tick) ?? hi.addingTimeInterval(1)
+            }
+        }
+        return (dates, step >= day)
     }
 
-    private var axisFormat: Date.FormatStyle {
-        multiDay ? .dateTime.month(.abbreviated).day() : .dateTime.hour().minute()
+    /// 刻度文字:按天步长写 `MM-dd`;按时刻写 `HH:mm`,落在 0 点的刻度写日期,跨天时一眼能看到分界。
+    private func axisLabel(_ date: Date, dateMode: Bool) -> String {
+        if dateMode { return StatsFormatter.monthDay(date) }
+        let calendar = Calendar.current
+        if calendar.startOfDay(for: date) == date { return StatsFormatter.monthDay(date) }
+        return StatsFormatter.time(date)
     }
 
     var body: some View {
@@ -2101,12 +2247,17 @@ private struct QuotaTimelineChart: View {
         .chartXScale(domain: xDomain)
         .chartYScale(domain: 0...100)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 5)) { value in
+            let ticks = axisTicks
+            AxisMarks(values: ticks.dates) { value in
                 AxisGridLine()
                     .foregroundStyle(.quaternary)
-                AxisValueLabel(format: axisFormat)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Color.primary.opacity(0.65))
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(axisLabel(date, dateMode: ticks.dateMode))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color.primary.opacity(0.65))
+                    }
+                }
             }
         }
         .chartYAxis {
@@ -2191,7 +2342,10 @@ private struct QuotaTimelineChart: View {
     }
 
     private func calloutLines(_ e: QuotaChangeEvent) -> [ChartCallout.Line] {
-        let header = multiDay ? StatsFormatter.monthDayTime(e.sampledAt) : StatsFormatter.time(e.sampledAt)
+        // 今天的变动只写时刻,其它日子带上日期。
+        let header = Calendar.current.isDateInToday(e.sampledAt)
+            ? StatsFormatter.time(e.sampledAt)
+            : StatsFormatter.monthDayTime(e.sampledAt)
         return [
             ChartCallout.Line(label: header, value: nil, color: nil),
             ChartCallout.Line(label: tr("Remaining", "剩余"), value: "\(e.afterRemainingPercent)%", color: nil),
@@ -2207,12 +2361,31 @@ private struct QuotaTimelineTable: View {
         events.sorted { $0.sampledAt > $1.sampledAt }
     }
 
+    /// 按本地日期分组(倒序),时间列只写时分,跨天时靠分组行区分「今天 / 昨天 / 日期」。
+    private var dayGroups: [QuotaTimelineDayGroup] {
+        let calendar = Calendar.current
+        var groups: [QuotaTimelineDayGroup] = []
+        for event in rows {
+            let day = calendar.startOfDay(for: event.sampledAt)
+            if groups.last?.day == day {
+                groups[groups.count - 1].events.append(event)
+            } else {
+                groups.append(QuotaTimelineDayGroup(day: day, events: [event]))
+            }
+        }
+        return groups
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerRow
-            ForEach(rows) { event in
+            ForEach(dayGroups) { group in
                 Divider()
-                row(event)
+                dayRow(group.day)
+                ForEach(group.events) { event in
+                    Divider()
+                    row(event)
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -2233,6 +2406,19 @@ private struct QuotaTimelineTable: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(Color.secondary.opacity(0.06))
+    }
+
+    private func dayRow(_ day: Date) -> some View {
+        HStack {
+            Text(StatsFormatter.relativeDay(day))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.secondary.opacity(0.04))
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ event: QuotaChangeEvent) -> some View {
@@ -2481,6 +2667,12 @@ private extension QuotaTimelineSection {
     }
 }
 
+private struct QuotaTimelineDayGroup: Identifiable {
+    var id: Date { day }
+    let day: Date
+    var events: [QuotaChangeEvent]
+}
+
 private struct QuotaTimelinePoint: Identifiable {
     let id: Int
     let date: Date
@@ -2586,6 +2778,31 @@ enum StatsFormatter {
     static func monthDayTime(_ date: Date) -> String {
         monthDayTimeFormatter.string(from: date)
     }
+
+    /// 变动表的日期分组行:`今天 · 11-18` / `昨天 · 11-17` / `11-16 周日`。
+    @MainActor
+    static func relativeDay(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let monthDay = monthDayFormatter.string(from: date)
+        if calendar.isDateInToday(date) { return "\(tr("Today", "今天")) · \(monthDay)" }
+        if calendar.isDateInYesterday(date) { return "\(tr("Yesterday", "昨天")) · \(monthDay)" }
+        let weekday = calendar.component(.weekday, from: date) - 1
+        let english = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let chinese = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        return "\(monthDay) \(tr(english[weekday], chinese[weekday]))"
+    }
+
+    /// `MM-dd`,时间轴 X 轴按天的刻度用。
+    static func monthDay(_ date: Date) -> String {
+        monthDayFormatter.string(from: date)
+    }
+
+    private static let monthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM-dd"
+        return f
+    }()
 
     static func resetTime(_ date: Date?) -> String {
         guard let date else { return "--" }

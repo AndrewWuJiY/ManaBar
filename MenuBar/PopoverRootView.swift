@@ -665,7 +665,11 @@ private struct ServiceBlockView: View {
     }
 
     private var primaryCaption: String {
-        if isCursor { return tr("CYCLE · BILLING", "CYCLE · 账期") }
+        if isCursor {
+            return primaryWindow?.isWeekLong == true
+                ? tr("WEEKLY · CYCLE", "WEEKLY · 周额度")
+                : tr("CYCLE · BILLING", "CYCLE · 账期")
+        }
         if isAntigravity { return tr("5-HOUR · GEMINI", "5-HOUR · GEMINI") }
         if fiveHourUnlimited { return tr("5-HOUR · UNLIMITED", "5-HOUR · 无限制") }
         return "5-HOUR · 五小时"

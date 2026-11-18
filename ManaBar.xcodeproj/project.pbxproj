@@ -13,6 +13,8 @@
 		446F37F53053F92200E0F752 /* WidgetSharedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 446F37F33053F92200E0F752 /* WidgetSharedState.swift */; };
 		49C1B150000000000002AACC /* QuotaVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B150000000000002AAAA /* QuotaVisuals.swift */; };
 		49C1B150000000000002AABB /* QuotaVisuals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B150000000000002AAAA /* QuotaVisuals.swift */; };
+		49C1B150000000000003AABB /* WidgetQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B150000000000003AAAA /* WidgetQuotaView.swift */; };
+		49C1B150000000000003AACC /* WidgetQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C1B150000000000003AAAA /* WidgetQuotaView.swift */; };
 		49C1B151000000000002AABB /* codex.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B140000000000001AAAA /* codex.svg */; };
 		49C1B152000000000002AABB /* claude.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B141000000000001AAAA /* claude.svg */; };
 		49C1B143000000000002AABB /* cursor.svg in Resources */ = {isa = PBXBuildFile; fileRef = 49C1B143000000000001AAAA /* cursor.svg */; };
@@ -110,6 +112,7 @@
 		446F37E03053F55700E0F752 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		446F37F33053F92200E0F752 /* WidgetSharedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSharedState.swift; sourceTree = "<group>"; };
 		49C1B150000000000002AAAA /* QuotaVisuals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaVisuals.swift; sourceTree = "<group>"; };
+		49C1B150000000000003AAAA /* WidgetQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetQuotaView.swift; sourceTree = "<group>"; };
 		4931AC302FC029A000EE598C /* ManaBar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ManaBar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4931AC3E2FC02A4200EE598C /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		4931AC3F2FC02A4200EE598C /* ManaBar.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; path = ManaBar.xcodeproj; sourceTree = "<group>"; };
@@ -230,6 +233,7 @@
 			children = (
 				446F37F33053F92200E0F752 /* WidgetSharedState.swift */,
 				49C1B150000000000002AAAA /* QuotaVisuals.swift */,
+				49C1B150000000000003AAAA /* WidgetQuotaView.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -591,6 +595,7 @@
 				446F38013053F97D00E0F752 /* QuotaModels.swift in Sources */,
 				446F37F63053F92200E0F752 /* WidgetSharedState.swift in Sources */,
 				49C1B150000000000002AABB /* QuotaVisuals.swift in Sources */,
+				49C1B150000000000003AABB /* WidgetQuotaView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -647,6 +652,7 @@
 				49C1B181000000000001AABB /* OnboardingView.swift in Sources */,
 				446F37F53053F92200E0F752 /* WidgetSharedState.swift in Sources */,
 				49C1B150000000000002AACC /* QuotaVisuals.swift in Sources */,
+				49C1B150000000000003AACC /* WidgetQuotaView.swift in Sources */,
 				49C1B191000000000001AABB /* ImportedCodexAccount.swift in Sources */,
 				49C1B192000000000001AABB /* ImportedCodexStore.swift in Sources */,
 				49C1B193000000000001AABB /* OtherCodexAccountsSection.swift in Sources */,

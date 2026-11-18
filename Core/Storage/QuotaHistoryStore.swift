@@ -10,8 +10,8 @@ enum QuotaHistoryAccountKind: String, Sendable, Codable {
     case antigravityThirdParty
 }
 
-/// 被记录的额度窗口类型。5H 优先;服务当前没有 5H 窗口时回退记录周额度
-/// (如 2026-07 起 OpenAI 移除 Plus/Business/Pro 的 5h 限制)。
+/// 被记录的额度窗口类型。5H 和周额度各自独立记录(各有一条基线和一串事件);
+/// 服务没有 5H 窗口时(如 2026-07 起 OpenAI 移除 Plus/Business/Pro 的 5h 限制)只有周额度。
 enum QuotaHistoryWindowKind: String, Sendable, Codable {
     case fiveHour
     case weekly
@@ -117,6 +117,14 @@ enum QuotaHistoryAccountKey {
         "antigravity:3p"
     }
 
+    /// `lastSamples` 里存放基线的键。5H 沿用账号 key(兼容旧数据),周额度加 `#weekly` 后缀。
+    nonisolated static func sampleSlot(_ accountKey: String, window: QuotaHistoryWindowKind) -> String {
+        switch window {
+        case .fiveHour: return accountKey
+        case .weekly: return "\(accountKey)#weekly"
+        }
+    }
+
     nonisolated private static func nonEmpty(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
             return nil
@@ -191,35 +199,79 @@ enum QuotaHistoryStore {
         snapshot: QuotaSnapshot,
         sampledAt: Date
     ) -> QuotaHistoryPayload {
-        // 5H 优先;无 5H 窗口(fiveHourUnlimited)时回退记录周额度。
-        let tracked: (window: QuotaWindow, kind: QuotaHistoryWindowKind)
+        var next = migrateLegacyWeeklySample(prune(payload, now: sampledAt), accountKey: accountKey)
+        // 5H 和周额度各记一条基线:概览看到周额度见底时,时间轴能回答它是什么时候掉下来的。
         if let fiveHour = snapshot.fiveHour {
-            tracked = (fiveHour, .fiveHour)
-        } else if let weekly = snapshot.weekly {
-            tracked = (weekly, .weekly)
-        } else {
-            return prune(payload, now: sampledAt)
+            next = track(next, accountKey: accountKey, app: app, kind: kind,
+                         window: fiveHour, windowKind: .fiveHour, sampledAt: sampledAt)
         }
+        if let weekly = snapshot.weekly {
+            next = track(next, accountKey: accountKey, app: app, kind: kind,
+                         window: weekly, windowKind: .weekly, sampledAt: sampledAt)
+        }
+        return next
+    }
 
-        var next = prune(payload, now: sampledAt)
-        let remaining = roundedPercent(tracked.window.remainingPercent)
-        let previous = next.lastSamples[accountKey]
+    /// 某个账号某个窗口的基线。旧版本在没有 5H 时把周额度基线存在账号 key 下,这里一并兼容。
+    nonisolated static func sample(
+        in payload: QuotaHistoryPayload,
+        accountKey: String,
+        window: QuotaHistoryWindowKind
+    ) -> QuotaHistorySample? {
+        if let sample = payload.lastSamples[QuotaHistoryAccountKey.sampleSlot(accountKey, window: window)],
+           sample.windowKind == window {
+            return sample
+        }
+        if window == .weekly, let legacy = payload.lastSamples[accountKey], legacy.windowKind == .weekly {
+            return legacy
+        }
+        return nil
+    }
 
-        let continuing = previous?.windowKind == tracked.kind
-        next.lastSamples[accountKey] = QuotaHistorySample(
+    /// 旧版本(只记一个窗口)在无 5H 时把周额度基线放在账号 key 下;挪到周额度专用槽位,
+    /// 让 5H 槽位只放 5H,周额度的连续记录不因升级而中断。
+    nonisolated private static func migrateLegacyWeeklySample(
+        _ payload: QuotaHistoryPayload,
+        accountKey: String
+    ) -> QuotaHistoryPayload {
+        guard let legacy = payload.lastSamples[accountKey], legacy.windowKind == .weekly else { return payload }
+        var next = payload
+        let slot = QuotaHistoryAccountKey.sampleSlot(accountKey, window: .weekly)
+        if next.lastSamples[slot] == nil {
+            next.lastSamples[slot] = legacy
+        }
+        next.lastSamples[accountKey] = nil
+        return next
+    }
+
+    nonisolated private static func track(
+        _ payload: QuotaHistoryPayload,
+        accountKey: String,
+        app: QuotaApp,
+        kind: QuotaHistoryAccountKind,
+        window: QuotaWindow,
+        windowKind: QuotaHistoryWindowKind,
+        sampledAt: Date
+    ) -> QuotaHistoryPayload {
+        var next = payload
+        let slot = QuotaHistoryAccountKey.sampleSlot(accountKey, window: windowKind)
+        let remaining = roundedPercent(window.remainingPercent)
+        let previous = next.lastSamples[slot]
+
+        let continuing = previous?.windowKind == windowKind
+        next.lastSamples[slot] = QuotaHistorySample(
             accountKey: accountKey,
             app: app,
             kind: kind,
             sampledAt: sampledAt,
             remainingPercent: remaining,
-            resetsAt: tracked.window.resetsAt,
-            window: tracked.kind,
+            resetsAt: window.resetsAt,
+            window: windowKind,
             trackingSince: continuing ? (previous?.trackingSince ?? previous?.sampledAt) : Optional(sampledAt)
         )
 
-        // 无基线,或窗口类型发生切换(5H ⇄ 周):只重置基线,
-        // 不把跨窗口差值当成一次额度变动记录下来。
-        guard let previous, previous.windowKind == tracked.kind else {
+        // 无基线,或槽位里是另一种窗口(旧数据):只重置基线,不把跨窗口差值当成一次变动。
+        guard let previous, previous.windowKind == windowKind else {
             return next
         }
         guard previous.remainingPercent != remaining else {
@@ -228,7 +280,7 @@ enum QuotaHistoryStore {
 
         let delta = remaining - previous.remainingPercent
         next.events.append(QuotaChangeEvent(
-            id: eventId(accountKey: accountKey, sampledAt: sampledAt, before: previous.remainingPercent, after: remaining),
+            id: eventId(slot: slot, sampledAt: sampledAt, before: previous.remainingPercent, after: remaining),
             accountKey: accountKey,
             app: app,
             kind: kind,
@@ -236,8 +288,8 @@ enum QuotaHistoryStore {
             beforeRemainingPercent: previous.remainingPercent,
             afterRemainingPercent: remaining,
             deltaPercent: delta,
-            resetsAt: tracked.window.resetsAt,
-            window: tracked.kind
+            resetsAt: window.resetsAt,
+            window: windowKind
         ))
         return next
     }
@@ -285,12 +337,13 @@ enum QuotaHistoryStore {
         max(0, min(100, Int(value.rounded())))
     }
 
+    /// 5H 槽位就是账号 key,id 与旧版一致;周额度槽位带 `#weekly`,同一时刻两个窗口的事件不会撞 id。
     nonisolated private static func eventId(
-        accountKey: String,
+        slot: String,
         sampledAt: Date,
         before: Int,
         after: Int
     ) -> String {
-        "\(accountKey)|\(Int(sampledAt.timeIntervalSince1970))|\(before)|\(after)"
+        "\(slot)|\(Int(sampledAt.timeIntervalSince1970))|\(before)|\(after)"
     }
 }

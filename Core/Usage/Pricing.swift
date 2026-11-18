@@ -73,7 +73,9 @@ enum Pricing {
         // Codex 侧若出现带后缀的变体，官方未单独公布价，暂按 Astra 同价登记
         "gpt-6-astra-codex": .init(input: 10,   output: 50,  cacheRead: 1.00,  cacheCreation: 12.50),
         "codex-mini-latest": .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0),
-        // codex-auto-review 内部 review，官方未公开计费；不入表 → cost=0，token 仍记录
+        // codex-auto-review:Codex 自动审批的安全检查。OpenAI 说明它免费、不占套餐额度,
+        // 登记为 0 价:显示 $0.00 而不是「未定价」,token 仍照常记录。
+        "codex-auto-review": .init(input: 0,    output: 0,   cacheRead: 0,     cacheCreation: 0),
         // —— Gemini(Antigravity 用;LiteLLM gemini / vertex_ai 标准档,远程表拉不到时兜底)——
         "gemini-3.8-flash":  .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
         "gemini-3.5-flash":  .init(input: 1.5,  output: 9,    cacheRead: 0.15,  cacheCreation: 0),

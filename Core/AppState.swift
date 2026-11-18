@@ -643,10 +643,11 @@ final class AppState {
         WidgetSharedStore.save(
             WidgetSharedState(
                 heartbeatAt: Date(),
-                showCodex: settings.showCodex,
-                showClaude: settings.showClaude,
-                showCursor: settings.showCursor,
-                showAntigravity: settings.showAntigravity,
+                showCodex: settings.effectiveWidgetShowCodex,
+                showClaude: settings.effectiveWidgetShowClaude,
+                showCursor: settings.effectiveWidgetShowCursor,
+                showAntigravity: settings.effectiveWidgetShowAntigravity,
+                showReset: settings.widgetShowReset,
                 language: settings.resolvedLanguage == .zh ? "zh" : "en"
             )
         )
@@ -689,11 +690,13 @@ final class AppState {
             snapshot: snapshot,
             sampledAt: sampledAt
         )
-        // 3P 组单独一条曲线:把它的窗口放进 fiveHour,复用同一套记录逻辑。
+        // 3P 组单独一条曲线:把它的 5H / 周窗口放进 fiveHour / weekly,复用同一套记录逻辑。
         guard let thirdParty = snapshot.otherModels else { return }
         var projected = snapshot
         projected.fiveHour = thirdParty
+        projected.weekly = snapshot.otherModelsWeekly
         projected.otherModels = nil
+        projected.otherModelsWeekly = nil
         recordQuotaHistory(
             accountKey: QuotaHistoryAccountKey.antigravityThirdParty(),
             app: .antigravity,

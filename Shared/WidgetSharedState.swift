@@ -14,23 +14,35 @@ struct WidgetSharedState: Codable, Sendable, Equatable {
     /// (被强杀或崩溃时更是如此),所以改由小组件在 timeline 里预埋一个到期翻转的 entry。
     var heartbeatAt: Date
 
-    /// 服务显示开关。取全局的 showCodex / showClaude / showCursor / showAntigravity,**不**跟悬浮窗的 floatingShow* 联动:
-    /// 用户关掉悬浮窗的某一行,不代表也想让小组件少一行。
+    /// 服务显示开关。取「账号总开关 && 小组件自己的行开关」(设置 → 桌面小组件),
+    /// **不**跟悬浮窗的 floatingShow* 联动:用户关掉悬浮窗的某一行,不代表也想让小组件少一行。
     var showCodex: Bool
     var showClaude: Bool
     var showCursor: Bool
     var showAntigravity: Bool
 
+    /// 是否显示重置倒计时。
+    var showReset: Bool
+
     /// "zh" / "en"。小组件进程里没有 SettingsStore,靠这个字段选词。
     var language: String
 
-    init(heartbeatAt: Date, showCodex: Bool, showClaude: Bool, showCursor: Bool, showAntigravity: Bool, language: String) {
+    init(
+        heartbeatAt: Date,
+        showCodex: Bool,
+        showClaude: Bool,
+        showCursor: Bool,
+        showAntigravity: Bool,
+        showReset: Bool = true,
+        language: String
+    ) {
         self.version = 1
         self.heartbeatAt = heartbeatAt
         self.showCodex = showCodex
         self.showClaude = showClaude
         self.showCursor = showCursor
         self.showAntigravity = showAntigravity
+        self.showReset = showReset
         self.language = language
     }
 
@@ -43,6 +55,8 @@ struct WidgetSharedState: Codable, Sendable, Equatable {
         showClaude = try container.decode(Bool.self, forKey: .showClaude)
         showCursor = try container.decodeIfPresent(Bool.self, forKey: .showCursor) ?? false
         showAntigravity = try container.decodeIfPresent(Bool.self, forKey: .showAntigravity) ?? false
+        // 旧文件没有该字段:按显示处理,与加字段前一致。
+        showReset = try container.decodeIfPresent(Bool.self, forKey: .showReset) ?? true
         language = try container.decode(String.self, forKey: .language)
     }
 }
