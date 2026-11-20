@@ -18,9 +18,13 @@ final class UsageService {
 
     func bootstrap(appState: AppState) {
         self.appState = appState
-        // 启动同步：先把 rollup 灌进内存
+        // 启动同步：先把 rollup 灌进内存（即使价格表指纹变了也先展示上一份数据，并保留 Cursor 桶，
+        // 等后台全量重扫完成后再原子替换，避免重扫期间 Popover / 概览闪 0）。
         let payload = UsageRollupCache.load()
         aggregator.load(from: payload.buckets)
+        if !payload.buckets.isEmpty && payload.pricingFingerprint != Pricing.fingerprint {
+            resetAggregatorOnNextScan = true
+        }
         publishTotals()
     }
 
@@ -34,14 +38,12 @@ final class UsageService {
         // 指纹在扫描开始时固定：扫描中途远程价格表更新时，本轮仍按旧指纹落盘，
         // 下一轮 load 发现不一致 → 全量重算，不会把混合价格的结果当成新价格缓存。
         let pricingFingerprint = Pricing.fingerprint
-        if resetAggregatorOnNextScan {
-            resetAggregatorOnNextScan = false
-            // Cursor 的花费来自接口,不随价格表变;清空会丢掉接口拉不回的更早账期,所以保留。
-            aggregator.load(from: aggregator.snapshot(app: .cursor))
-        }
+        let forceFullScan = resetAggregatorOnNextScan
+        resetAggregatorOnNextScan = false
         let prev = await Task.detached(priority: .utility) {
-            ScanCache.load()
+            forceFullScan ? ScanState() : ScanCache.load()
         }.value
+        let isFullRescan = forceFullScan || prev.pricingFingerprint != pricingFingerprint
 
         let prevSeen = prev.claudeSeenMessageIds
         async let claudeTask = Task.detached(priority: .utility) {
@@ -61,6 +63,11 @@ final class UsageService {
         let codex = await codexTask
         let antigravity = await antigravityTask
 
+        if isFullRescan {
+            // 扫描完成后再清掉旧价算出的桶并灌入新结果，后台解压/重扫期间 UI 不会闪 0；
+            // Cursor 的花费来自接口、不随价格表变，清空会丢掉接口拉不回的更早账期，所以保留。
+            aggregator.load(from: aggregator.snapshot(app: .cursor))
+        }
         aggregator.ingest(claude.entries)
         aggregator.ingest(codex.entries)
         // Antigravity 每次全量重扫:按扫到的日期整天替换,不和上一轮叠加。

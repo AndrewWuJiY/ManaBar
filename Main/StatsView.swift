@@ -266,7 +266,7 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: 12) {
             timelineHeader
             if showHistoryStartNote { historyStartNote }
-            if timelineSections.isEmpty && !showsCursorHistoryNote {
+            if timelineSections.isEmpty {
                 placeholderHeight(220, message: tr("No accounts", "暂无账号"))
                     .ccPanel(cornerRadius: 12)
             } else {
@@ -274,9 +274,6 @@ struct StatsView: View {
                 let sharedDomain = QuotaTimelineSection.sharedDomain(sections)
                 ForEach(sections) { section in
                     QuotaTimelineAccountPanel(section: section, xDomain: sharedDomain)
-                }
-                if showsCursorHistoryNote {
-                    cursorHistoryNote
                 }
             }
         }
@@ -683,8 +680,8 @@ struct StatsView: View {
         }
         if apps.contains(.cursor) {
             parts.append(tr(
-                "Cursor uses the official usage records (cost as billed)",
-                "Cursor 取官方用量记录,花费按账单计"
+                "Cursor uses the official usage records (cost as billed); shared-pool usage from Grok Bot / web shows only in the quota",
+                "Cursor 取官方用量记录、花费按账单计,Grok Bot / 网页端共用额度池的消耗只体现在额度环"
             ))
         }
         if apps.contains(.antigravity) {
@@ -828,10 +825,12 @@ struct StatsView: View {
     private func cursorQuotaCard() -> QuotaHeroCard {
         let cycle = appState.cursorQuota?.displayBillingCycle()
         let onDemand = appState.cursorQuota?.displayOnDemand()
+        let isWeekLong = cycle?.isWeekLong == true
         let column = QuotaHeroCard.Column(
             title: cursorUnsupported
                 ? tr("Unsupported", "暂不支持")
-                : (cycle?.isWeekLong == true ? tr("Weekly left", "周额度剩余") : tr("Billing cycle left", "账期剩余")),
+                : (isWeekLong ? tr("Weekly left", "周额度剩余") : tr("Billing cycle left", "账期剩余")),
+            note: (!cursorUnsupported && isWeekLong) ? tr("incl. Grok Bot pool", "含 Grok Bot 共用池") : nil,
             detail: cycle.map { formatResetHint($0.resetsAt) } ?? tr("Shown after refresh", "刷新后显示"),
             remaining: cycle?.remainingPercent,
             meter: onDemand.map {
@@ -1178,30 +1177,8 @@ struct StatsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var showsCursorHistoryNote: Bool {
-        guard settingsStore.showCursor else { return false }
-        return serviceFilter == .all || serviceFilter == .cursor
-    }
-
     private func timelineIncludes(_ filter: StatsServiceFilter) -> Bool {
         serviceFilter == .all || serviceFilter == filter
-    }
-
-    private var cursorHistoryNote: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(tr("Cursor does not keep quota history", "Cursor 不记录额度历史"))
-                .font(.system(size: 13, weight: .semibold))
-            Text(tr(
-                "This view keeps Codex, Claude Code and Antigravity window changes. Use the current billing cycle for Cursor.",
-                "这里只保留 Codex、Claude Code 和 Antigravity 的窗口变化。Cursor 看当前账期即可。"
-            ))
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .ccPanel(cornerRadius: 12)
     }
 
     private var timelineSections: [QuotaTimelineSection] {
@@ -1237,6 +1214,28 @@ struct StatsView: View {
                     title: "Claude Code",
                     tint: .claudeAccent,
                     snapshot: appState.claudeQuota
+                ))
+            }
+        }
+
+        if timelineIncludes(.cursor) && settingsStore.showCursor {
+            let key = QuotaHistoryAccountKey.cursorPrimary()
+            // Cursor 只有账期 / 周额度(X Subscription 下与 Grok Bot 共用周额度池),投影到 weekly 复用时间轴逻辑。
+            let projected: QuotaSnapshot? = appState.cursorQuota.flatMap { snapshot in
+                guard let cycle = snapshot.billingCycle else { return nil }
+                var next = snapshot
+                next.fiveHour = nil
+                next.weekly = cycle
+                return next
+            }
+            if shouldShowTimelineSection(key: key, snapshot: projected, accountExists: appState.cursorAccount != nil) {
+                let isWeekLong = appState.cursorQuota?.billingCycle?.isWeekLong == true
+                sections.append(timelineSection(
+                    key: key,
+                    title: isWeekLong ? tr("Cursor (incl. Grok Bot)", "Cursor（含 Grok Bot）") : "Cursor",
+                    tint: .cursorAccent,
+                    snapshot: projected,
+                    windowBadgeOverride: isWeekLong ? tr("Weekly", "周") : tr("Cycle", "账期")
                 ))
             }
         }
@@ -1279,7 +1278,8 @@ struct StatsView: View {
         key: String,
         title: String,
         tint: Color,
-        snapshot: QuotaSnapshot?
+        snapshot: QuotaSnapshot?,
+        windowBadgeOverride: String? = nil
     ) -> QuotaTimelineSection {
         let window = effectiveTimelineWindow(key: key, snapshot: snapshot)
         let events = timelineEvents(for: key, window: window)
@@ -1288,13 +1288,25 @@ struct StatsView: View {
         let (from, to) = rangeBounds
         let now = Date()
         let plotEnd: Date? = from < now ? min(to, now) : nil
-        // 区间内没有变动时,平线从「区间起点」和「开始连续记录的时间」里较晚的那个画起。
-        let plotStart = sample.map { max(from, $0.trackingSince ?? $0.sampledAt) }
+        // 区间内平线或首条变动之前的起始基线:取「区间起点」和「开始连续记录的时间」里较晚的那个。
+        // 若当前样本的 trackingSince 晚于首条变动但区间之前已有历史事件,回退到区间起点。
+        let hasPriorEvent = from > .distantPast && appState.quotaHistory.events.contains {
+            $0.accountKey == key && $0.windowKind == window && $0.sampledAt < from
+        }
+        let sampleStart = sample.map { max(from, $0.trackingSince ?? $0.sampledAt) }
+        let plotStart: Date? = {
+            if let sampleStart, let first = events.first, sampleStart >= first.sampledAt, hasPriorEvent {
+                return from
+            }
+            if let sampleStart { return sampleStart }
+            return hasPriorEvent ? from : nil
+        }()
         return QuotaTimelineSection(
             accountKey: key,
             title: title,
             tint: tint,
             window: window,
+            windowBadgeOverride: windowBadgeOverride,
             currentRemaining: sample?.remainingPercent ?? roundedRemaining(snapshot, window: window),
             totalDelta: events.reduce(0) { $0 + $1.deltaPercent },
             latestEventAt: events.last?.sampledAt,
@@ -2124,6 +2136,7 @@ private struct QuotaTimelineAccountPanel: View {
     }
 
     private var windowLabel: String? {
+        if let override = section.windowBadgeOverride { return override }
         switch section.window {
         case .fiveHour: return tr("5H", "5H")
         case .weekly: return tr("Weekly", "周")
@@ -2376,10 +2389,36 @@ private struct QuotaTimelineTable: View {
         return groups
     }
 
+    /// 行数超过这个值时,表体收进固定高度的内部滚动区,表头不动;
+    /// 否则一个账号一天几十次变动会把整页拉得很长,后面的账号要滚很久才看得到。
+    private static let maxVisibleRows = 8
+    /// 单行约 28pt(上下 7pt padding + 11.5pt 文字)+ 0.5pt 分隔线,8 行约 236pt。
+    private static let scrollBodyHeight: CGFloat = 236
+
     var body: some View {
+        let groups = dayGroups
+        let rowCount = groups.reduce(0) { $0 + 1 + $1.events.count }
         VStack(spacing: 0) {
             headerRow
-            ForEach(dayGroups) { group in
+            if rowCount > Self.maxVisibleRows {
+                ScrollView(.vertical) {
+                    tableBody(groups)
+                }
+                .frame(height: Self.scrollBodyHeight)
+            } else {
+                tableBody(groups)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.5)
+        )
+    }
+
+    private func tableBody(_ groups: [QuotaTimelineDayGroup]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(groups) { group in
                 Divider()
                 dayRow(group.day)
                 ForEach(group.events) { event in
@@ -2388,11 +2427,6 @@ private struct QuotaTimelineTable: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.5)
-        )
     }
 
     private var headerRow: some View {
@@ -2626,6 +2660,8 @@ private struct QuotaTimelineSection: Identifiable {
     let tint: Color
     /// 当前监测的额度窗口(5H / 周),无可用窗口时为 nil。
     let window: QuotaHistoryWindowKind?
+    /// 覆盖默认窗口 badge 文案(例如 Cursor 非周账期显示「账期」而非「周」)。
+    var windowBadgeOverride: String? = nil
     let currentRemaining: Int?
     let totalDelta: Int
     let latestEventAt: Date?
@@ -2635,8 +2671,12 @@ private struct QuotaTimelineSection: Identifiable {
     /// 曲线末端(区间末尾或现在,取早的)。
     let plotEnd: Date?
 
-    /// 折线 / 面积用的点:变动点之外,尾部补一个「到现在仍是这个值」的点;
-    /// 没有变动时只画一条当前值的平线。点只标在真实变动上。
+    /// 折线 / 面积用的点:
+    /// - 没有变动时画一条当前值的平线;
+    /// - 有变动时先补上首条变动之前的 `beforeRemainingPercent` 基线点(从 `plotStart` 画到首条变动时刻),
+    ///   再接各变动点的 `afterRemainingPercent` 和尾部延伸到 `plotEnd`,
+    ///   这样「一直 100% 突然一笔归零」也能完整呈现 100% 平线与竖直下跌的趋势。
+    /// 圆点仍只标在真实变动上。
     var linePoints: [QuotaTimelinePoint] {
         if events.isEmpty {
             guard let start = plotStart, let end = plotEnd, let value = currentRemaining, start <= end else {
@@ -2647,8 +2687,18 @@ private struct QuotaTimelineSection: Identifiable {
                 QuotaTimelinePoint(id: 1, date: end, value: value)
             ]
         }
-        var points = events.enumerated().map {
-            QuotaTimelinePoint(id: $0.offset, date: $0.element.sampledAt, value: $0.element.afterRemainingPercent)
+        var points: [QuotaTimelinePoint] = []
+        if let first = events.first {
+            let leadingDate: Date
+            if let start = plotStart, start < first.sampledAt {
+                leadingDate = start
+            } else {
+                leadingDate = first.sampledAt
+            }
+            points.append(QuotaTimelinePoint(id: 0, date: leadingDate, value: first.beforeRemainingPercent))
+        }
+        for event in events {
+            points.append(QuotaTimelinePoint(id: points.count, date: event.sampledAt, value: event.afterRemainingPercent))
         }
         if let last = events.last, let end = plotEnd, end > last.sampledAt {
             points.append(QuotaTimelinePoint(id: points.count, date: end, value: last.afterRemainingPercent))

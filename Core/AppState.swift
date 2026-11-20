@@ -319,7 +319,9 @@ final class AppState {
             cursorRefreshState.lastSuccessAt = record.updatedAt
             cursorRefreshState.source = .cache
         }
-        if let record = quotaCache.antigravity {
+        if var record = quotaCache.antigravity {
+            record.snapshot.otherModelsLabel = AntigravityQuotaClient.cleanThirdPartyLabel(record.snapshot.otherModelsLabel)
+            quotaCache.antigravity = record
             antigravityQuota = record.snapshot
             antigravityQuotaSource = .cache
             antigravityRefreshState.lastSuccessAt = record.updatedAt
@@ -678,6 +680,22 @@ final class AppState {
             app: .claude,
             kind: .claudePrimary,
             snapshot: snapshot,
+            sampledAt: sampledAt
+        )
+    }
+
+    private func recordCursorQuotaHistory(snapshot: QuotaSnapshot, sampledAt: Date) {
+        // Cursor 只有账期 / 周额度(X Subscription 下与 Grok Bot 共用周额度池),
+        // 投影到 weekly 复用同一套记录逻辑。
+        guard let cycle = snapshot.billingCycle else { return }
+        var projected = snapshot
+        projected.fiveHour = nil
+        projected.weekly = cycle
+        recordQuotaHistory(
+            accountKey: QuotaHistoryAccountKey.cursorPrimary(),
+            app: .cursor,
+            kind: .cursorPrimary,
+            snapshot: projected,
             sampledAt: sampledAt
         )
     }
@@ -1216,6 +1234,7 @@ final class AppState {
         cursorRefreshState.source = source
         quotaCache.cursor = QuotaCacheRecord(snapshot: snapshot, source: source, updatedAt: updatedAt)
         saveQuotaCache()
+        recordCursorQuotaHistory(snapshot: snapshot, sampledAt: updatedAt)
     }
 
     private func storeClaude(snapshot: QuotaSnapshot, source: QuotaSnapshotSource) {

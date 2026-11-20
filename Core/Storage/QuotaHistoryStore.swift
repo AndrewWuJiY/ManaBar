@@ -4,6 +4,8 @@ enum QuotaHistoryAccountKind: String, Sendable, Codable {
     case codexPrimary
     case codexImported
     case claudePrimary
+    /// Cursor 账期 / 周额度(含 X Subscription 下与 Grok Bot 共用的周额度池)。
+    case cursorPrimary
     /// Antigravity Gemini 组(5 小时窗口)。
     case antigravityPrimary
     /// Antigravity 3P 组(Claude / GPT-OSS 等第三方模型,5 小时窗口)。
@@ -107,6 +109,10 @@ enum QuotaHistoryAccountKey {
 
     nonisolated static func claudePrimary() -> String {
         "claude:primary"
+    }
+
+    nonisolated static func cursorPrimary() -> String {
+        "cursor:primary"
     }
 
     nonisolated static func antigravityPrimary() -> String {

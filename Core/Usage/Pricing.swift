@@ -31,7 +31,8 @@ enum Pricing {
         "claude-opus-4-5":   .init(input: 5,   output: 25,  cacheRead: 0.50, cacheCreation: 6.25),
         "claude-opus-4-1":   .init(input: 15,  output: 75,  cacheRead: 1.50, cacheCreation: 18.75),
         "claude-opus-4":     .init(input: 15,  output: 75,  cacheRead: 1.50, cacheCreation: 18.75),
-        // Sonnet 5 原定 2026-09-01 涨到 $3/$15 的计划已取消,$2/$10 即官方标准价,无需上调
+        // Sonnet 5.5 / 5：$2 / $10，5.5 的 cache read 为 0.05x（$0.10），5 分钟 cache write 为 1.25x（$2.50）
+        "claude-sonnet-5-5": .init(input: 2,   output: 10,  cacheRead: 0.10, cacheCreation: 2.50),
         "claude-sonnet-5":   .init(input: 2,   output: 10,  cacheRead: 0.20, cacheCreation: 2.50),
         "claude-sonnet-4-7": .init(input: 3,   output: 15,  cacheRead: 0.30, cacheCreation: 3.75),
         "claude-sonnet-4-6": .init(input: 3,   output: 15,  cacheRead: 0.30, cacheCreation: 3.75),
@@ -70,15 +71,36 @@ enum Pricing {
         // Sol $2 in / $0.20 cache read / $2.50 cache write / $10 out；Luna $0.10 / $0.01 / $0.125 / $0.50。
         "gpt-6-sol":         .init(input: 2,    output: 10,  cacheRead: 0.20,  cacheCreation: 2.50),
         "gpt-6-luna":        .init(input: 0.10, output: 0.50, cacheRead: 0.01, cacheCreation: 0.125),
-        // Codex 侧若出现带后缀的变体，官方未单独公布价，暂按 Astra 同价登记
-        "gpt-6-astra-codex": .init(input: 10,   output: 50,  cacheRead: 1.00,  cacheCreation: 12.50),
-        "codex-mini-latest": .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0),
+        // Codex 侧若出现带后缀的变体，官方未单独公布价，暂按同系登记
+        "gpt-6-astra-codex":   .init(input: 10,   output: 50,  cacheRead: 1.00,  cacheCreation: 12.50),
+        // GPT-6.2 系（2026-11）：Astra $8 in / $0.40 cache read / $10 cache write / $40 out；
+        // Sol $2 in / $0.10 cache read / $2.50 cache write / $10 out（Standard 短上下文 ≤272k 单档）
+        "gpt-6.2-astra":       .init(input: 8,    output: 40,  cacheRead: 0.40,  cacheCreation: 10.00),
+        "gpt-6.2-astra-codex": .init(input: 8,    output: 40,  cacheRead: 0.40,  cacheCreation: 10.00),
+        "gpt-6.2-sol":         .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
+        "gpt-6.2-sol-codex":   .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
+        "codex-mini-latest":   .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0),
         // codex-auto-review:Codex 自动审批的安全检查。OpenAI 说明它免费、不占套餐额度,
         // 登记为 0 价:显示 $0.00 而不是「未定价」,token 仍照常记录。
-        "codex-auto-review": .init(input: 0,    output: 0,   cacheRead: 0,     cacheCreation: 0),
-        // —— Gemini(Antigravity 用;LiteLLM gemini / vertex_ai 标准档,远程表拉不到时兜底)——
-        "gemini-3.8-flash":  .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
-        "gemini-3.5-flash":  .init(input: 1.5,  output: 9,    cacheRead: 0.15,  cacheCreation: 0),
+        "codex-auto-review":   .init(input: 0,    output: 0,   cacheRead: 0,     cacheCreation: 0),
+        // —— Gemini 4 / 3.x 系（Antigravity 用；远程表拉不到时兜底）——
+        // Gemini 4 Neon：$3 in / $15 out，cache read 0.05x（$0.15），cache write 1.25x（$3.75）
+        "gemini-4-neon":       .init(input: 3,    output: 15,  cacheRead: 0.15,  cacheCreation: 3.75),
+        // Gemini 4 Hydrogen：$1.50 in / $7.50 out，cache read $0.075，cache write $1.875
+        "gemini-4-hydrogen":   .init(input: 1.50, output: 7.50, cacheRead: 0.075, cacheCreation: 1.875),
+        // Gemini 4 Argon / Carbon：2026-11 首发期 $2 in / $10 out / $0.10 cache read（2026-12-01 起标准价 $4 / $20 / $0.20）
+        "gemini-4-argon":      .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
+        "gemini-4-carbon":     .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
+        "gemini-3.8-flash":    .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
+        "gemini-3.7-flash":    .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
+        "gemini-3.6-flash":    .init(input: 0.75, output: 3.75, cacheRead: 0.075, cacheCreation: 0),
+        "gemini-3.5-flash":    .init(input: 1.5,  output: 9,    cacheRead: 0.15,  cacheCreation: 0),
+        "gemini-3.1-pro":      .init(input: 2,    output: 12,   cacheRead: 0.20,  cacheCreation: 0),
+        // Antigravity 编排器、开源模型及未识别出具体模型名的历史兜底行：按 $0 登记，显示 $0.00 而非「未定价」
+        "orchestrator":        .init(input: 0,    output: 0,    cacheRead: 0,     cacheCreation: 0),
+        "gpt-oss-120b":        .init(input: 0,    output: 0,    cacheRead: 0,     cacheCreation: 0),
+        "gpt-oss-20b":         .init(input: 0,    output: 0,    cacheRead: 0,     cacheCreation: 0),
+        "antigravity":         .init(input: 0,    output: 0,    cacheRead: 0,     cacheCreation: 0),
     ]
 
     /// 归一化模型名：去 `openai/` 前缀；剥末尾 `-YYYY-MM-DD` 或 `-YYYYMMDD` 日期后缀；

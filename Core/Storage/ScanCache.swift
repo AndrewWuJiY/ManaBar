@@ -121,8 +121,7 @@ enum UsageRollupCache {
         let url = cacheFileURL()
         guard let data = try? Data(contentsOf: url),
               let payload = try? JSONDecoder().decode(UsageRollupPayload.self, from: data),
-              payload.version == UsageRollupPayload.currentVersion,
-              payload.pricingFingerprint == Pricing.fingerprint
+              payload.version == UsageRollupPayload.currentVersion
         else {
             return UsageRollupPayload()
         }

@@ -85,34 +85,47 @@ nonisolated enum AntigravityUsageScanner {
     nonisolated struct Step: Sendable {
         var timestamp: Date
         var tokens: TokenTriple
+        var cacheWrite: Int = 0
         /// transcript 行自带的模型名;旧版本没有。
         var model: String? = nil
+        /// 同对话里通过 `<USER_SETTINGS_CHANGE>` 记录的当前选中模型名(兜底用)。
+        var selectedModel: String? = nil
     }
 
     nonisolated struct Generation: Sendable {
         var model: String
         var tokens: TokenTriple
+        var cacheWrite: Int = 0
     }
 
     nonisolated static func merge(steps: [Step], generations: [Generation]) -> [UsageEntry] {
         var modelsByTokens: [TokenTriple: [String]] = [:]
-        for gen in generations {
+        for gen in generations where !gen.model.isEmpty && gen.model != fallbackModel {
             modelsByTokens[gen.tokens, default: []].append(gen.model)
         }
+        let conversationKnownModel = steps.compactMap(\.model).first
+            ?? steps.compactMap(\.selectedModel).first
+            ?? generations.first(where: { !$0.model.isEmpty && $0.model != fallbackModel })?.model
         var lastModel: String?
         var entries: [UsageEntry] = []
         for step in steps {
-            var model = lastModel ?? generations.first?.model ?? fallbackModel
+            var model = lastModel ?? conversationKnownModel ?? fallbackModel
             if var queue = modelsByTokens[step.tokens], !queue.isEmpty {
                 model = queue.removeFirst()
                 modelsByTokens[step.tokens] = queue
             }
+            if let selected = step.selectedModel, model == fallbackModel {
+                model = selected
+            }
             if let own = step.model {
                 model = own
             }
-            lastModel = model
+            if model != fallbackModel {
+                lastModel = model
+            }
             let normalized = pricingModel(model)
             let t = step.tokens
+            let cw = step.cacheWrite
             entries.append(UsageEntry(
                 app: .antigravity,
                 model: normalized,
@@ -121,13 +134,13 @@ nonisolated enum AntigravityUsageScanner {
                 inputTokens: t.input,
                 outputTokens: t.output,
                 cacheReadTokens: t.cacheRead,
-                cacheCreationTokens: 0,
+                cacheCreationTokens: cw,
                 costUSD: Pricing.cost(
                     model: normalized,
                     input: t.input,
                     output: t.output,
                     cacheRead: t.cacheRead,
-                    cacheCreation: 0
+                    cacheCreation: cw
                 )
             ))
         }
@@ -144,9 +157,14 @@ nonisolated enum AntigravityUsageScanner {
         isoFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         var steps: [Step] = []
+        var activeSelectedModel: String?
         for line in data.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  (obj["type"] as? String) == "PLANNER_RESPONSE",
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            if let content = obj["content"] as? String,
+               let switched = parseSelectedModel(from: content) {
+                activeSelectedModel = switched
+            }
+            guard (obj["type"] as? String) == "PLANNER_RESPONSE",
                   let created = obj["created_at"] as? String,
                   let date = iso.date(from: created) ?? isoFraction.date(from: created)
             else { continue }
@@ -155,18 +173,55 @@ nonisolated enum AntigravityUsageScanner {
                 cacheRead: intValue(obj["cache_read_tokens"]),
                 output: intValue(obj["output_tokens"])
             )
-            guard tokens.input + tokens.cacheRead + tokens.output > 0 else { continue }
+            let cacheWrite = intValue(obj["cache_write_tokens"] ?? obj["cache_creation_tokens"])
+            guard tokens.input + tokens.cacheRead + cacheWrite + tokens.output > 0 else { continue }
             let model = (obj["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            steps.append(Step(timestamp: date, tokens: tokens, model: (model?.isEmpty ?? true) ? nil : model))
+            steps.append(Step(
+                timestamp: date,
+                tokens: tokens,
+                cacheWrite: cacheWrite,
+                model: (model?.isEmpty ?? true) ? nil : model,
+                selectedModel: activeSelectedModel
+            ))
         }
         return steps
     }
 
-    /// `gemini-3.8-flash-high` → `gemini-3.8-flash`,`claude-opus-4-6-thinking` → `claude-opus-4-6`。
-    /// Antigravity 在模型名后面挂推理档位,官方价格表里没有这些变体。
+    /// 从 `<USER_SETTINGS_CHANGE>` 中提取用户切换到的模型名,如:
+    /// `The user changed setting \`Model Selection\` from None to Gemini 4 Argon (High).` → `Gemini 4 Argon (High)`。
+    nonisolated static func parseSelectedModel(from content: String) -> String? {
+        guard content.contains("Model Selection") else { return nil }
+        let pattern = #"Model Selection`?\s+from\s+.+?\s+to\s+([^\.\n<]+)"#
+        guard let range = content.range(of: pattern, options: .regularExpression) else { return nil }
+        let matched = String(content[range])
+        guard let toRange = matched.range(of: #"\s+to\s+"#, options: .regularExpression) else { return nil }
+        let raw = matched[toRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.lowercased() != "none" else { return nil }
+        return raw
+    }
+
+    /// `gemini-3.8-flash-high` → `gemini-3.8-flash`,`claude-opus-5-5-max` → `claude-opus-5-5`,
+    /// `Gemini 4 Argon (High)` → `gemini-4-argon`,`gemini-pro-orchestrator-neon` → `orchestrator`。
+    /// Antigravity 在模型名后面挂推理档位或渠道后缀,官方价格表里没有这些变体。
     nonisolated static func pricingModel(_ raw: String) -> String {
-        var m = Pricing.normalize(model: raw)
-        let suffixes = ["-thinking", "-xhigh", "-high", "-medium", "-low", "-minimal", "-none", "-n"]
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 去掉显示名末尾括号里的档位/变体说明,如 " (High)"、" (Medium)"、" (Thinking)"、" (Argon)"
+        while let paren = cleaned.range(of: #"\s*\([^)]*\)$"#, options: .regularExpression) {
+            cleaned.removeSubrange(paren)
+        }
+        cleaned = cleaned.replacingOccurrences(of: " ", with: "-")
+        var m = Pricing.normalize(model: cleaned)
+        if m.contains("orchestrator") {
+            return "orchestrator"
+        }
+        // Claude 显示名里的版本号小数点转连字符:claude-opus-5.5 → claude-opus-5-5
+        if m.hasPrefix("claude-") {
+            m = m.replacingOccurrences(of: ".", with: "-")
+        }
+        let suffixes = [
+            "-thinking", "-extra-low", "-xhigh", "-high", "-medium", "-low",
+            "-minimal", "-max", "-none", "-n", "-maas", "-preview"
+        ]
         var changed = true
         while changed {
             changed = false
@@ -216,7 +271,7 @@ nonisolated enum AntigravityUsageScanner {
         return generations
     }
 
-    /// gen_metadata.data → 字段 1(生成元数据)→ 19 模型 ID、4 用量(2 输入 / 5 缓存读 / 3 输出)。
+    /// gen_metadata.data → 字段 1(生成元数据)→ 19 模型 ID、4 用量(2 输入 / 4 缓存写 / 5 缓存读 / 3 输出)。
     nonisolated static func parseGeneration(_ blob: Data) -> Generation? {
         let bytes = [UInt8](blob)
         guard let meta = ProtoReader.fields(bytes)[1]?.first?.bytes else { return nil }
@@ -229,8 +284,9 @@ nonisolated enum AntigravityUsageScanner {
             cacheRead: Int(u[5]?.first?.varint ?? 0),
             output: Int(u[3]?.first?.varint ?? 0)
         )
+        let cacheWrite = Int(u[4]?.first?.varint ?? 0)
         let trimmed = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return Generation(model: trimmed.isEmpty ? fallbackModel : trimmed, tokens: tokens)
+        return Generation(model: trimmed.isEmpty ? fallbackModel : trimmed, tokens: tokens, cacheWrite: cacheWrite)
     }
 }
 

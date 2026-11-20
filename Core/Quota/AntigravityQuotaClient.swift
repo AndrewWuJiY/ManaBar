@@ -15,7 +15,8 @@ import Foundation
 /// - `RetrieveUserQuotaSummary` 带完整的「组 → 额度桶」,每个桶有窗口、剩余比例和重置时间,
 ///   与 Antigravity CLI `/quota` 看到的一致。拉到了就用它覆盖 5 小时并补上周额度;拉不到只显示 5 小时。
 /// Gemini 组:`fiveHour` / `weekly`;3P 组(Claude / GPT-OSS 等):`otherModels` / `otherModelsWeekly`。
-/// 订阅不包含的模型(如 Pro 下的 Gemini 4 系列)是 `disabled` + 空 quotaInfo,直接跳过。
+/// Google 自有模型(Gemini 系列及底层为 `gemini-pro-orchestrator-*` 的 Orchestrator)归入 Gemini 组。
+/// 订阅不包含的模型(如 Pro 下的 Gemini 4 Carbon)是 `disabled` + 空 quotaInfo,直接跳过。
 enum AntigravityQuotaClient {
     struct FetchResult: Sendable {
         var snapshot: QuotaSnapshot
@@ -132,12 +133,17 @@ enum AntigravityQuotaClient {
                 .compactMap { $0 as? String }
                 .joined(separator: " ")
                 .lowercased()
-            let isGemini = groupName.contains("gemini")
+            let groupIsGemini = isFirstPartyGroup(groupName)
             let buckets = (group["buckets"] as? [[String: Any]]) ?? []
             for bucket in buckets {
                 if (bucket["disabled"] as? Bool) == true { continue }
                 guard let (kind, window) = summaryWindow(bucket, now: now) else { continue }
                 found = true
+                let bucketName = [bucket["displayName"], bucket["display_name"], bucket["bucketId"], bucket["bucket_id"], bucket["description"]]
+                    .compactMap { $0 as? String }
+                    .joined(separator: " ")
+                    .lowercased()
+                let isGemini = groupIsGemini || isFirstPartyGroup(bucketName)
                 var target = isGemini ? summary.gemini : summary.thirdParty
                 switch kind {
                 case .fiveHour: target.fiveHour = tighter(target.fiveHour, window)
@@ -217,11 +223,13 @@ enum AntigravityQuotaClient {
         }
 
         let configs = ((status["cascadeModelConfigData"] as? [String: Any])?["clientModelConfigs"] as? [[String: Any]]) ?? []
-        var gemini: [QuotaWindow] = []
-        var others: [QuotaWindow] = []
+        var geminiFiveHour: [QuotaWindow] = []
+        var geminiWeekly: [QuotaWindow] = []
+        var othersFiveHour: [QuotaWindow] = []
+        var othersWeekly: [QuotaWindow] = []
         var otherFamilies: [String] = []
         for config in configs {
-            // 订阅不包含的模型(如 Pro 下的 Gemini 4 系列)带 `disabled: true` 和空的 `quotaInfo: {}`,
+            // 订阅不包含的模型(如 Pro 下的 Gemini 4 Carbon)带 `disabled: true` 和空的 `quotaInfo: {}`,
             // 不能当成「已用完」,否则会把 Gemini 组拉成 0%。
             if (config["disabled"] as? Bool) == true { continue }
             guard let quota = config["quotaInfo"] as? [String: Any] else { continue }
@@ -231,22 +239,33 @@ enum AntigravityQuotaClient {
             let label = (config["label"] as? String) ?? ""
             // proto3 JSON 会省略零值:有 resetTime 但没有 remainingFraction 表示已用完。
             let fraction = rawFraction ?? 0
+            // GetUserStatus 只返回单个最紧窗口:部分模型(如 Gemini 4 Argon)可能直接返回 7 天周窗口,
+            // 按距重置 > 6h 区分周期,避免把 7 天窗口误当成 5 小时额度。
+            let isWeekly = resetsAt.map { $0.timeIntervalSince(now) > 6 * 3600 } ?? false
             let window = QuotaWindow(
                 usedPercent: clamp((1 - fraction) * 100),
                 resetsAt: resetsAt,
-                windowSeconds: windowSeconds
+                windowSeconds: isWeekly ? weeklyWindowSeconds : windowSeconds
             )
-            if label.lowercased().hasPrefix("gemini") {
-                gemini.append(window)
+            if isFirstPartyGroup(label) {
+                if isWeekly {
+                    geminiWeekly.append(window)
+                } else {
+                    geminiFiveHour.append(window)
+                }
             } else {
-                others.append(window)
+                if isWeekly {
+                    othersWeekly.append(window)
+                } else {
+                    othersFiveHour.append(window)
+                }
                 if let family = modelFamily(label), !otherFamilies.contains(family) {
                     otherFamilies.append(family)
                 }
             }
         }
 
-        guard !gemini.isEmpty || !others.isEmpty else {
+        guard !geminiFiveHour.isEmpty || !geminiWeekly.isEmpty || !othersFiveHour.isEmpty || !othersWeekly.isEmpty else {
             return .failure(.unsupported("Antigravity 没有返回模型额度"))
         }
 
@@ -259,16 +278,39 @@ enum AntigravityQuotaClient {
         )
         let snapshot = QuotaSnapshot(
             app: .antigravity,
-            fiveHour: tightest(gemini),
-            weekly: nil,
+            fiveHour: tightest(geminiFiveHour) ?? tightest(geminiWeekly),
+            weekly: tightest(geminiWeekly),
             weeklyOpus: nil,
             weeklySonnet: nil,
             planType: planName,
             fetchedAt: now,
-            otherModels: tightest(others),
-            otherModelsLabel: otherFamilies.isEmpty ? nil : otherFamilies.joined(separator: " · ")
+            otherModels: tightest(othersFiveHour) ?? tightest(othersWeekly),
+            otherModelsLabel: otherFamilies.isEmpty ? nil : otherFamilies.joined(separator: " · "),
+            otherModelsWeekly: tightest(othersWeekly)
         )
         return .success(FetchResult(snapshot: snapshot, account: account))
+    }
+
+    /// Google 1P 模型组:Gemini 系列以及底层为 `gemini-pro-orchestrator-*` 的 Orchestrator。
+    /// 归入 Gemini 组,避免 Orchestrator 混入 3P 把 `Claude · GPT-OSS` 备注挤截断。
+    nonisolated static func isFirstPartyGroup(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("gemini")
+            || lower.contains("orchestrator")
+            || lower.contains("argon")
+            || lower.contains("neon")
+            || lower.contains("hydrogen")
+            || lower.contains("carbon")
+    }
+
+    /// 清理旧缓存快照里可能残留的 1P 模型名(如 `"Orchestrator · Claude · GPT-OSS"` → `"Claude · GPT-OSS"`)。
+    nonisolated static func cleanThirdPartyLabel(_ label: String?) -> String? {
+        guard let label, !label.isEmpty else { return nil }
+        let kept = label
+            .components(separatedBy: " · ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !isFirstPartyGroup($0) }
+        return kept.isEmpty ? nil : kept.joined(separator: " · ")
     }
 
     /// "Claude Sonnet 4.6 (Thinking)" → "Claude","GPT-OSS 120B (Medium)" → "GPT-OSS"。
