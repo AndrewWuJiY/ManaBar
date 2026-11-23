@@ -8,6 +8,8 @@ enum QuotaHistoryAccountKind: String, Sendable, Codable {
     case cursorPrimary
     /// Antigravity Gemini 组(5 小时窗口)。
     case antigravityPrimary
+    /// Antigravity 独立的 Gemini 4 Argon 周额度池。
+    case antigravityArgon
     /// Antigravity 3P 组(Claude / GPT-OSS 等第三方模型,5 小时窗口)。
     case antigravityThirdParty
 }
@@ -117,6 +119,10 @@ enum QuotaHistoryAccountKey {
 
     nonisolated static func antigravityPrimary() -> String {
         "antigravity:primary"
+    }
+
+    nonisolated static func antigravityArgon() -> String {
+        "antigravity:argon"
     }
 
     nonisolated static func antigravityThirdParty() -> String {

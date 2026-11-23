@@ -727,26 +727,28 @@ struct StatsView: View {
     private var quotaGrid: some View {
         let items = visibleQuotaFilters
         if items.count <= 1, let only = items.first {
-            quotaCard(only)
-                .frame(maxWidth: 380, alignment: .leading)
-        } else {
-            // 4 张卡片时排成 2×2,一行塞 4 张会把套餐和重置时间挤成省略号。
-            // 同一行的卡片等高:HStack 固定为内容高度,卡片再撑满这一行(LazyVGrid 做不到行内等高)。
-            let columns = items.count >= 4 ? 2 : max(items.count, 1)
-            let rows = stride(from: 0, to: items.count, by: columns).map {
-                Array(items[$0..<min($0 + columns, items.count)])
+            if only == .antigravity {
+                quotaCard(only)
+            } else {
+                quotaCard(only)
+                    .frame(maxWidth: 380, alignment: .leading)
             }
+        } else {
+            // Codex / Claude Code / Cursor 三个单栏卡并排一行;Antigravity(含多组额度池)单独占一整行。
+            // 同一行的卡片等高:HStack 固定为内容高度,卡片再撑满这一行(LazyVGrid 做不到行内等高)。
+            let topRow = items.filter { $0 != .antigravity }
+            let hasAntigravity = items.contains(.antigravity)
             VStack(spacing: 12) {
-                ForEach(rows, id: \.self) { row in
+                if !topRow.isEmpty {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(row, id: \.self) { item in
+                        ForEach(topRow, id: \.self) { item in
                             quotaCard(item)
-                        }
-                        ForEach(0..<(columns - row.count), id: \.self) { _ in
-                            Color.clear.frame(maxWidth: .infinity)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                if hasAntigravity {
+                    quotaCard(.antigravity)
                 }
             }
         }
@@ -849,8 +851,8 @@ struct StatsView: View {
         )
     }
 
-    /// Antigravity:Gemini 组和 3P 组(Claude / GPT-OSS 等第三方模型)左右两栏,
-    /// 每栏一个 5 小时环,下面是这组的周额度条(拉到额度汇总时才有)。
+    /// Antigravity:独占一整行,按 Gemini 常规 / Gemini 4 Argon(如有)/ 3P 分栏展示。
+    /// Gemini 与 3P 各有一个 5 小时环 + 周额度条;Argon 只有 7 天周额度环。
     private func antigravityQuotaCard() -> QuotaHeroCard {
         let snapshot = appState.antigravityQuota
         func column(title: String, note: String?, fiveHour: QuotaWindow?, weekly: QuotaWindow?) -> QuotaHeroCard.Column {
@@ -870,18 +872,31 @@ struct StatsView: View {
                 }
             )
         }
+        var columns: [QuotaHeroCard.Column] = [
+            column(title: "Gemini", note: nil,
+                   fiveHour: snapshot?.displayFiveHour(), weekly: snapshot?.displayWeekly())
+        ]
+        if let argon = snapshot?.displayArgonWeekly() {
+            columns.append(QuotaHeroCard.Column(
+                title: "Gemini 4 Argon",
+                note: nil,
+                caption: tr("Weekly left", "周额度剩余"),
+                detail: formatResetHint(argon.resetsAt),
+                remaining: argon.remainingPercent,
+                meter: nil
+            ))
+        }
+        columns.append(
+            column(title: "3P", note: snapshot?.otherModelsLabel.map { tr("incl. \($0)", "含 \($0)") },
+                   fiveHour: snapshot?.displayOtherModels(), weekly: snapshot?.displayOtherModelsWeekly())
+        )
         return QuotaHeroCard(
             title: "Antigravity",
             plan: antigravityPlanLine,
             logoName: "antigravity",
             fallback: "A",
             tint: .antigravityAccent,
-            columns: [
-                column(title: "Gemini", note: nil,
-                       fiveHour: snapshot?.displayFiveHour(), weekly: snapshot?.displayWeekly()),
-                column(title: "3P", note: snapshot?.otherModelsLabel.map { tr("incl. \($0)", "含 \($0)") },
-                       fiveHour: snapshot?.displayOtherModels(), weekly: snapshot?.displayOtherModelsWeekly())
-            ],
+            columns: columns,
             action: { focus(.antigravity) }
         )
     }
@@ -1241,7 +1256,7 @@ struct StatsView: View {
         }
 
         if timelineIncludes(.antigravity) && settingsStore.showAntigravity {
-            // Gemini 组与菜单栏主数字一致;3P 组(Claude / GPT-OSS 等)单独一条。
+            // Gemini 常规组、Gemini 4 Argon 独立周池、3P 组(Claude / GPT-OSS 等)各自一条。
             let key = QuotaHistoryAccountKey.antigravityPrimary()
             if shouldShowTimelineSection(key: key, snapshot: appState.antigravityQuota, accountExists: appState.antigravityAccount != nil) {
                 sections.append(timelineSection(
@@ -1249,6 +1264,23 @@ struct StatsView: View {
                     title: "Antigravity · Gemini",
                     tint: .antigravityAccent,
                     snapshot: appState.antigravityQuota
+                ))
+            }
+            let argonKey = QuotaHistoryAccountKey.antigravityArgon()
+            let argon: QuotaSnapshot? = appState.antigravityQuota.flatMap { snapshot in
+                guard let w = snapshot.argonWeekly else { return nil }
+                var projected = snapshot
+                projected.fiveHour = nil
+                projected.weekly = w
+                return projected
+            }
+            if shouldShowTimelineSection(key: argonKey, snapshot: argon, accountExists: false) {
+                sections.append(timelineSection(
+                    key: argonKey,
+                    title: "Antigravity · Gemini 4 Argon",
+                    tint: .antigravityAccent,
+                    snapshot: argon,
+                    windowBadgeOverride: tr("Weekly", "周")
                 ))
             }
             let thirdPartyKey = QuotaHistoryAccountKey.antigravityThirdParty()
@@ -1464,8 +1496,12 @@ struct StatsView: View {
             let cycle = appState.cursorQuota?.displayBillingCycle()
             candidates = [(cycle?.isWeekLong == true ? weekly : tr("Cycle", "账期"), cycle)]
         case .antigravity:
-            // 与菜单栏主数字一致,看 Gemini 组。
-            candidates = [(fiveHour, appState.antigravityQuota?.displayFiveHour()), (weekly, appState.antigravityQuota?.displayWeekly())]
+            // 看 Gemini 常规池(5h / 周)与独立 Argon 周池里剩得最少的那个。
+            candidates = [
+                (fiveHour, appState.antigravityQuota?.displayFiveHour()),
+                (weekly, appState.antigravityQuota?.displayWeekly()),
+                (weekly, appState.antigravityQuota?.displayArgonWeekly())
+            ]
         }
         // 同值时保留在前的 5h。
         let tightest = candidates

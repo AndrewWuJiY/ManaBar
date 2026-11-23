@@ -74,6 +74,8 @@ struct QuotaSnapshot: Sendable, Equatable, Codable {
     var otherModelsLabel: String? = nil
     /// Antigravity 3P 组的周窗口。Gemini 组的周窗口放在 `weekly`。
     var otherModelsWeekly: QuotaWindow? = nil
+    /// Antigravity 独立的 Gemini 4 Argon 周窗口(服务端只给 7 天周桶,不走 5 小时池)。
+    var argonWeekly: QuotaWindow? = nil
 
     /// 服务端返回了周窗口但没有 5h 窗口 ⇒ 该服务当前没有 5 小时限制
     /// (2026-07 OpenAI 暂时移除 Plus/Business/Pro 的 5h 限制)。
@@ -88,6 +90,7 @@ struct QuotaSnapshot: Sendable, Equatable, Codable {
     func displayOnDemand(now: Date = Date()) -> QuotaWindow? { Self.live(onDemand, now: now) }
     func displayOtherModels(now: Date = Date()) -> QuotaWindow? { Self.live(otherModels, now: now) }
     func displayOtherModelsWeekly(now: Date = Date()) -> QuotaWindow? { Self.live(otherModelsWeekly, now: now) }
+    func displayArgonWeekly(now: Date = Date()) -> QuotaWindow? { Self.live(argonWeekly, now: now) }
 
     /// 菜单栏、悬浮窗、小组件共用的主数字。
     /// Cursor 永远是账期剩余;Antigravity 永远是 Gemini 组 5h 窗口;

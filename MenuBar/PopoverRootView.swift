@@ -509,17 +509,28 @@ private struct ServiceBlockView: View {
         }
     }
 
-    /// Antigravity 的 Gemini 组和 3P 组都是 5 小时窗口,地位相同,左右并排;
-    /// 底部那一行只留给「周额度 / 按量」这类不同周期的额度,Antigravity 不渲染。
+    /// Antigravity 三个独立额度池(Gemini 常规 / Gemini 4 Argon / 3P)按行竖排:
+    /// 每行占满 Popover 整宽,避免多池并排时数字与模型备注被挤截断。
     private var antigravityGroupsRow: some View {
-        HStack(alignment: .top, spacing: 18) {
-            groupColumn(
+        let argon = snapshot?.displayArgonWeekly()
+        return VStack(alignment: .leading, spacing: 10) {
+            antigravityPoolRow(
                 window: snapshot?.displayFiveHour(),
                 weekly: snapshot?.displayWeekly(),
                 caption: tr("GEMINI · 5-HOUR", "GEMINI · 五小时"),
                 note: nil
             )
-            groupColumn(
+            if let argon {
+                Divider()
+                antigravityPoolRow(
+                    window: argon,
+                    weekly: nil,
+                    caption: tr("ARGON · WEEKLY", "ARGON · 周额度"),
+                    note: nil
+                )
+            }
+            Divider()
+            antigravityPoolRow(
                 window: snapshot?.displayOtherModels(),
                 weekly: snapshot?.displayOtherModelsWeekly(),
                 caption: tr("3P · 5-HOUR", "3P · 五小时"),
@@ -528,40 +539,49 @@ private struct ServiceBlockView: View {
         }
     }
 
-    /// 一组额度:上面是 5 小时(大数字 + 粗条),下面一行是这组的周额度(细条),与其他服务底部的周额度行同一口径。
-    private func groupColumn(window: QuotaWindow?, weekly: QuotaWindow?, caption: String, note: String?) -> some View {
+    /// 单个 Antigravity 池:上面一行「大数字 + 池标签/备注 + 重置倒计时」+ 5pt 进度条,
+    /// 有对应周额度时下方紧跟一行细条。
+    private func antigravityPoolRow(window: QuotaWindow?, weekly: QuotaWindow?, caption: String, note: String?) -> some View {
         let remaining = window?.remainingPercent ?? 0
         let color = window == nil ? Color.secondary : statusColor(remainingPercent: remaining, tint: tint)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(window.map { "\(Int($0.remainingPercent.rounded()))" } ?? "--")
-                    .font(.system(size: 26, weight: .semibold))
-                    .monospacedDigit()
-                    .kerning(-0.6)
-                    .foregroundStyle(color)
-                Text("%")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(color.opacity(0.75))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(window.map { "\(Int($0.remainingPercent.rounded()))" } ?? "--")
+                        .font(.system(size: 22, weight: .semibold))
+                        .monospacedDigit()
+                        .kerning(-0.5)
+                        .foregroundStyle(color)
+                    Text("%")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(color.opacity(0.75))
+                }
+                .fixedSize()
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(caption)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .kerning(0.5)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                    if let note {
+                        Text(note)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+
                 Spacer(minLength: 6)
+
                 ResetTimeText(resetsAt: window?.resetsAt)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .fixedSize()
             }
             ProgressBar(value: remaining / 100, tint: color, height: 5)
-            HStack(spacing: 6) {
-                Text(caption)
-                    .font(.system(size: 9, weight: .semibold))
-                    .kerning(0.5)
-                    .foregroundStyle(.tertiary)
-                if let note {
-                    Text(note)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
             if let weekly {
                 groupWeeklyRow(weekly)
                     .padding(.top, 2)

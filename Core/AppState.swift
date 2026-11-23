@@ -708,6 +708,22 @@ final class AppState {
             snapshot: snapshot,
             sampledAt: sampledAt
         )
+        // Gemini 4 Argon 独立周额度池:投影到 weekly 复用同一套记录逻辑。
+        if let argon = snapshot.argonWeekly {
+            var projected = snapshot
+            projected.fiveHour = nil
+            projected.weekly = argon
+            projected.otherModels = nil
+            projected.otherModelsWeekly = nil
+            projected.argonWeekly = nil
+            recordQuotaHistory(
+                accountKey: QuotaHistoryAccountKey.antigravityArgon(),
+                app: .antigravity,
+                kind: .antigravityArgon,
+                snapshot: projected,
+                sampledAt: sampledAt
+            )
+        }
         // 3P 组单独一条曲线:把它的 5H / 周窗口放进 fiveHour / weekly,复用同一套记录逻辑。
         guard let thirdParty = snapshot.otherModels else { return }
         var projected = snapshot
@@ -715,6 +731,7 @@ final class AppState {
         projected.weekly = snapshot.otherModelsWeekly
         projected.otherModels = nil
         projected.otherModelsWeekly = nil
+        projected.argonWeekly = nil
         recordQuotaHistory(
             accountKey: QuotaHistoryAccountKey.antigravityThirdParty(),
             app: .antigravity,
@@ -1335,6 +1352,7 @@ final class AppState {
             q.weekly.map { "1w=\(format(window: $0))" },
             q.billingCycle.map { "cycle=\(format(window: $0))" },
             q.onDemand.map { "ondemand=\(format(window: $0))" },
+            q.argonWeekly.map { "argon=\(format(window: $0))" },
             q.otherModels.map { "other=\(format(window: $0))" }
         ].compactMap { $0 }
         return parts.joined(separator: " ")
