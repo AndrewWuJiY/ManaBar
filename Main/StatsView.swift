@@ -939,16 +939,13 @@ struct StatsView: View {
     private var metricStrip: some View {
         HStack(spacing: 0) {
             ForEach(Array(metricItems.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    Divider()
+                }
                 metricCell(label: item.label, value: item.value, delta: item.delta)
-                    .overlay(alignment: .leading) {
-                        if index > 0 {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.12))
-                                .frame(width: 0.5)
-                        }
-                    }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .ccPanel(cornerRadius: 12)
     }
 
