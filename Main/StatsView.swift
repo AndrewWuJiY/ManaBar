@@ -1272,8 +1272,8 @@ struct StatsView: View {
                 return projected
             }
             // Argon 并回 Gemini 常规池后快照里不再有 argonWeekly;
-            // 仅当前仍有独立 Argon 池,或所选时间区间内真有其历史变动事件时展示,避免今天挂一条冻结旧线。
-            if argon != nil || !timelineEvents(for: argonKey, window: .weekly).isEmpty {
+            // 仅当前确实存在独立 Argon 池时才显示该分区,不再因历史残留事件挂出已下线的池子。
+            if let argon {
                 sections.append(timelineSection(
                     key: argonKey,
                     title: "Antigravity · Gemini 4 Argon",
