@@ -15,8 +15,8 @@ import Foundation
 /// - `RetrieveUserQuotaSummary` 带完整的「组 → 额度桶」,每个桶有窗口、剩余比例和重置时间,
 ///   与 Antigravity CLI `/quota` 看到的一致。拉到了就用它覆盖 5 小时并补上周额度;拉不到只显示 5 小时。
 /// Gemini 组:`fiveHour` / `weekly`;3P 组(Claude / GPT-OSS 等):`otherModels` / `otherModelsWeekly`。
-/// Google 自有模型(Gemini 系列及底层为 `gemini-pro-orchestrator-*` 的 Orchestrator)归入 Gemini 组。
-/// 订阅不包含的模型(如 Pro 下的 Gemini 4 Carbon)是 `disabled` + 空 quotaInfo,直接跳过。
+/// Google 自有模型(Gemini 4 Neon / Carbon / Argon / Hydrogen、Gemini 3.8 Flash 及底层为 `gemini-pro-orchestrator-*` 的 Orchestrator)归入 Gemini 组。
+/// 订阅不包含的模型带 `disabled: true` + 空 quotaInfo,直接跳过。
 enum AntigravityQuotaClient {
     struct FetchResult: Sendable {
         var snapshot: QuotaSnapshot
@@ -121,6 +121,8 @@ enum AntigravityQuotaClient {
         var gemini = GroupWindows()
         var argon = GroupWindows()
         var thirdParty = GroupWindows()
+        /// 服务端在 Gemini 组说明中已显式列出 Argon,表明 Argon 与其他 Gemini 1P 模型共用同一池。
+        var argonMergedIntoGemini = false
     }
 
     /// 响应形如 `{response: {groups: [{displayName, buckets: [{bucketId, displayName, window,
@@ -136,29 +138,35 @@ enum AntigravityQuotaClient {
         var found = false
         var unnamedGeminiWeekly: [QuotaWindow] = []
         for group in groups {
-            let groupName = [group["displayName"], group["display_name"], group["description"]]
+            let groupTitle = [group["displayName"], group["display_name"]]
                 .compactMap { $0 as? String }
                 .joined(separator: " ")
                 .lowercased()
-            let groupIsArgon = isArgonGroup(groupName)
-            let groupIsGemini = isFirstPartyGroup(groupName)
+            let groupDesc = (group["description"] as? String)?.lowercased() ?? ""
+            // 仅按组标题识别独立 Argon 池;组 description 会列出组内全部成员(如 Gemini Models 包含 Argon),
+            // 不能拿 description 匹配 Argon,否则会把整个 Gemini 组误划给 Argon。
+            let groupIsArgon = isArgonGroup(groupTitle)
+            let groupIsGemini = !groupIsArgon && (isFirstPartyGroup(groupTitle) || isFirstPartyGroup(groupDesc))
+            if groupIsGemini && isArgonGroup(groupDesc) {
+                summary.argonMergedIntoGemini = true
+            }
             let buckets = (group["buckets"] as? [[String: Any]]) ?? []
             for bucket in buckets {
                 if (bucket["disabled"] as? Bool) == true { continue }
                 guard let (kind, window) = summaryWindow(bucket, now: now) else { continue }
                 found = true
-                let bucketName = [bucket["displayName"], bucket["display_name"], bucket["bucketId"], bucket["bucket_id"], bucket["description"]]
+                let bucketKey = [bucket["displayName"], bucket["display_name"], bucket["bucketId"], bucket["bucket_id"]]
                     .compactMap { $0 as? String }
                     .joined(separator: " ")
                     .lowercased()
-                if groupIsArgon || isArgonGroup(bucketName) {
+                if groupIsArgon || isArgonGroup(bucketKey) {
                     switch kind {
                     case .fiveHour: summary.argon.fiveHour = tighter(summary.argon.fiveHour, window)
                     case .weekly: summary.argon.weekly = tighter(summary.argon.weekly, window)
                     }
                     continue
                 }
-                let isGemini = groupIsGemini || isFirstPartyGroup(bucketName)
+                let isGemini = groupIsGemini || isFirstPartyGroup(bucketKey)
                 if isGemini && kind == .weekly {
                     unnamedGeminiWeekly.append(window)
                     continue
@@ -250,7 +258,15 @@ enum AntigravityQuotaClient {
         var next = snapshot
         if let w = summary.gemini.fiveHour { next.fiveHour = w }
         if let w = summary.gemini.weekly { next.weekly = w }
-        if let w = summary.argon.weekly ?? summary.argon.fiveHour { next.argonWeekly = w }
+        if let w = summary.argon.weekly ?? summary.argon.fiveHour {
+            next.argonWeekly = w
+        } else if summary.argonMergedIntoGemini {
+            next.argonWeekly = nil
+        } else if let argonReset = next.argonWeekly?.resetsAt,
+                  let geminiWeeklyReset = summary.gemini.weekly?.resetsAt,
+                  abs(argonReset.timeIntervalSince(geminiWeeklyReset)) <= 90 {
+            next.argonWeekly = nil
+        }
         if let w = summary.thirdParty.fiveHour { next.otherModels = w }
         if let w = summary.thirdParty.weekly { next.otherModelsWeekly = w }
         return next
@@ -264,13 +280,12 @@ enum AntigravityQuotaClient {
         let configs = ((status["cascadeModelConfigData"] as? [String: Any])?["clientModelConfigs"] as? [[String: Any]]) ?? []
         var geminiFiveHour: [QuotaWindow] = []
         var geminiWeekly: [QuotaWindow] = []
-        var argonFiveHour: [QuotaWindow] = []
-        var argonWeekly: [QuotaWindow] = []
+        var argonWeeklyCandidates: [QuotaWindow] = []
         var othersFiveHour: [QuotaWindow] = []
         var othersWeekly: [QuotaWindow] = []
         var otherFamilies: [String] = []
         for config in configs {
-            // 订阅不包含的模型(如 Pro 下的 Gemini 4 Carbon)带 `disabled: true` 和空的 `quotaInfo: {}`,
+            // 订阅不包含的模型带 `disabled: true` 和空的 `quotaInfo: {}`,
             // 不能当成「已用完」,否则会把 Gemini 组拉成 0%。
             if (config["disabled"] as? Bool) == true { continue }
             guard let quota = config["quotaInfo"] as? [String: Any] else { continue }
@@ -289,9 +304,11 @@ enum AntigravityQuotaClient {
             )
             if isArgonGroup(label) {
                 if isWeekly {
-                    argonWeekly.append(window)
+                    // 仅周窗口进入独立 Argon 池候选,后面再核对是否与常规 Gemini 共用同一周桶。
+                    argonWeeklyCandidates.append(window)
                 } else {
-                    argonFiveHour.append(window)
+                    // 返回 5 小时窗口说明 Argon 已并入 Gemini 常规共享池,直接归 Gemini 组。
+                    geminiFiveHour.append(window)
                 }
             } else if isFirstPartyGroup(label) {
                 if isWeekly {
@@ -311,8 +328,25 @@ enum AntigravityQuotaClient {
             }
         }
 
+        // 若 Argon 周窗口与常规 Gemini 周窗口重置时刻一致(±90s),说明二者共用同一周桶而非独立池。
+        var argonWeekly: [QuotaWindow] = []
+        for window in argonWeeklyCandidates {
+            let sharedWithGemini: Bool = {
+                guard let reset = window.resetsAt else { return false }
+                return geminiWeekly.contains { other in
+                    guard let otherReset = other.resetsAt else { return false }
+                    return abs(reset.timeIntervalSince(otherReset)) <= 90
+                }
+            }()
+            if sharedWithGemini {
+                geminiWeekly.append(window)
+            } else {
+                argonWeekly.append(window)
+            }
+        }
+
         guard !geminiFiveHour.isEmpty || !geminiWeekly.isEmpty
-            || !argonFiveHour.isEmpty || !argonWeekly.isEmpty
+            || !argonWeekly.isEmpty
             || !othersFiveHour.isEmpty || !othersWeekly.isEmpty
         else {
             return .failure(.unsupported("Antigravity 没有返回模型额度"))
@@ -336,7 +370,7 @@ enum AntigravityQuotaClient {
             otherModels: tightest(othersFiveHour) ?? tightest(othersWeekly),
             otherModelsLabel: otherFamilies.isEmpty ? nil : otherFamilies.joined(separator: " · "),
             otherModelsWeekly: tightest(othersWeekly),
-            argonWeekly: tightest(argonWeekly) ?? tightest(argonFiveHour)
+            argonWeekly: tightest(argonWeekly)
         )
         return .success(FetchResult(snapshot: snapshot, account: account))
     }
