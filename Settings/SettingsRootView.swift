@@ -150,16 +150,6 @@ struct SettingsRootView: View {
                     isOn: Binding(get: { settings.showCodex }, set: { settings.showCodex = $0 })
                 )
                 AccountRow(
-                    title: "Claude Code",
-                    subtitle: "Anthropic",
-                    tint: .claudeAccent,
-                    logoName: "claude",
-                    fallback: "K",
-                    email: appState.claudeAccount?.email,
-                    plan: appState.claudeAccount?.subscriptionType,
-                    isOn: Binding(get: { settings.showClaude }, set: { settings.showClaude = $0 })
-                )
-                AccountRow(
                     title: "Cursor",
                     subtitle: "Billing cycle",
                     tint: .cursorAccent,
@@ -215,11 +205,6 @@ struct SettingsRootView: View {
     private var otherAccountsNote: some View {
         VStack(alignment: .leading, spacing: 6) {
             otherAccountsNoteRow(
-                name: "Claude Code",
-                english: "Not supported: each refresh rotates Claude's sign-in token, which would sign the other device or CLI out.",
-                chinese: "暂不支持：Claude 每次续期都会换新登录凭据，导入的账号会把原设备或 CLI 挤下线。"
-            )
-            otherAccountsNoteRow(
                 name: "Cursor",
                 english: "Only the account signed in to Cursor on this Mac for now.",
                 chinese: "目前只读取本机 Cursor 当前登录的账号。"
@@ -273,12 +258,6 @@ struct SettingsRootView: View {
             Divider()
             PrefsRow(label: "Show Codex", chinese: "显示 Codex") {
                 Toggle("", isOn: Binding(get: { settings.menuBarShowCodex }, set: { settings.menuBarShowCodex = $0 }))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(.green)
-            }
-            PrefsRow(label: "Show Claude", chinese: "显示 Claude") {
-                Toggle("", isOn: Binding(get: { settings.menuBarShowClaude }, set: { settings.menuBarShowClaude = $0 }))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(.green)
@@ -397,18 +376,6 @@ struct SettingsRootView: View {
                 .toggleStyle(.switch)
                 .tint(.green)
             }
-            PrefsRow(label: "Show Claude row", chinese: "显示 Claude 行") {
-                Toggle("", isOn: Binding(
-                    get: { settings.floatingShowClaude },
-                    set: { newValue in
-                        settings.floatingShowClaude = newValue
-                        FloatingPanelController.shared.sync()
-                    }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(.green)
-            }
             PrefsRow(label: "Show Cursor row", chinese: "显示 Cursor 行") {
                 Toggle("", isOn: Binding(
                     get: { settings.floatingShowCursor },
@@ -469,10 +436,6 @@ struct SettingsRootView: View {
             widgetToggle(label: "Show Codex row", chinese: "显示 Codex 行",
                          isOn: settings.widgetShowCodex, enabled: settings.showCodex) {
                 settings.widgetShowCodex = $0
-            }
-            widgetToggle(label: "Show Claude row", chinese: "显示 Claude 行",
-                         isOn: settings.widgetShowClaude, enabled: settings.showClaude) {
-                settings.widgetShowClaude = $0
             }
             widgetToggle(label: "Show Cursor row", chinese: "显示 Cursor 行",
                          isOn: settings.widgetShowCursor, enabled: settings.showCursor) {
@@ -733,7 +696,8 @@ struct SettingsRootView: View {
     private var lastRefreshText: String {
         let latest = [
             appState.codexRefreshState.lastSuccessAt,
-            appState.claudeRefreshState.lastSuccessAt
+            appState.cursorRefreshState.lastSuccessAt,
+            appState.antigravityRefreshState.lastSuccessAt
         ].compactMap { $0 }.max()
         guard let latest else { return "—" }
         let timeFormatter = DateFormatter()

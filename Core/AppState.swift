@@ -88,10 +88,6 @@ final class AppState {
     /// UI 的"刷新按钮"依然每点必转图标,只是不会真的发起重复请求。
     private var refreshInFlight: Task<Void, Never>?
 
-    /// `ClaudeDelegatedRefresh` 完成成功时的通知订阅。
-    /// 保留引用以便释放时取消(目前 AppState 生命周期 = App 生命周期,实际不会释放)。
-    private var delegatedRefreshObserver: NSObjectProtocol?
-
     private let minSuccessInterval: TimeInterval = 60
     private let rateLimitBackoff: TimeInterval = 10 * 60
 
@@ -99,7 +95,6 @@ final class AppState {
         guard !didBootstrap else { return }
         didBootstrap = true
 
-        subscribeToDelegatedRefreshSuccess()
         loadQuotaCache()
         // 启动即发一次:否则小组件要等到第一轮额度刷新落盘才脱离空态。
         publishWidgetState(force: true)
@@ -110,8 +105,6 @@ final class AppState {
         loadRemotePricingCache()
         usageService.bootstrap(appState: self)
         await loadCodex()
-        maybeShowKeychainPrompt()
-        await loadClaude()
         await loadCursor()
         await detectAntigravityHub()
         logCredentialSummary()
@@ -156,36 +149,12 @@ final class AppState {
         refreshInFlight = nil
     }
 
-    /// 订阅 `ClaudeDelegatedRefresh` 后台委托刷新成功的通知。
-    /// 一旦 claude CLI 在后台帮我们刷新了 token 并写回了 keychain,
-    /// 这里会自动触发一次完整刷新,UI 拿到新数据,用户全程无感。
-    private func subscribeToDelegatedRefreshSuccess() {
-        delegatedRefreshObserver = NotificationCenter.default.addObserver(
-            forName: .claudeDelegatedRefreshDidSucceed,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            // queue: .main 保证回调线程,再 Task 进 MainActor 做异步刷新。
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                // 用 .periodic 而不是 .userInitiated,避免被当作"用户操作"
-                // 影响速率限制 / 退避策略。
-                await self.refreshQuotas(reason: .periodic)
-            }
-        }
-    }
-
-    /// 每次刷新(手动 / Scheduler 定时)都先重读本地凭据,以便用户在外部
-    /// (如 cc-switch)切换账号后 ManaBar 能感知到。loadCodex / loadClaude
-    /// 内部会比较 accountId / email,若身份变化则清掉旧的额度缓存,避免
-    /// 出现"新账号 + 旧额度"的错配。
+    /// 刷新受支持服务的账号和额度。
     func refreshQuotas(reason: QuotaRefreshReason = .periodic) async {
         await loadCodex()
-        await loadClaude()
         await loadCursor()
         await detectAntigravityHub()
         await loadCodexQuota(reason: reason)
-        await loadClaudeQuota(reason: reason)
         await loadCursorQuota(reason: reason)
         await loadAntigravityQuota(reason: reason)
         await loadAllImportedCodexQuotas(reason: reason)
@@ -232,15 +201,11 @@ final class AppState {
         }
     }
 
-    /// 拉取 OpenAI / Anthropic statuspage 状态。失败保留旧快照,不清空。
-    /// 两个请求并发,任意一个失败不影响另一个。
+    /// 拉取 OpenAI statuspage 状态。失败保留旧快照,不清空。
     func refreshServiceStatus() async {
         async let codex = Self.fetchServiceStatus(url: ServiceStatusClient.openAIStatusURL, tag: "openai")
-        async let claude = Self.fetchServiceStatus(url: ServiceStatusClient.anthropicStatusURL, tag: "anthropic")
         let codexResult = await codex
-        let claudeResult = await claude
         if let codexResult { codexServiceStatus = codexResult }
-        if let claudeResult { claudeServiceStatus = claudeResult }
     }
 
     private static func fetchServiceStatus(url: URL, tag: String) async -> ServiceStatus? {
@@ -306,12 +271,6 @@ final class AppState {
             codexQuotaSource = .cache
             codexRefreshState.lastSuccessAt = record.updatedAt
             codexRefreshState.source = .cache
-        }
-        if let record = quotaCache.claude {
-            claudeQuota = record.snapshot
-            claudeQuotaSource = .cache
-            claudeRefreshState.lastSuccessAt = record.updatedAt
-            claudeRefreshState.source = .cache
         }
         if let record = quotaCache.cursor {
             cursorQuota = record.snapshot
@@ -1304,11 +1263,6 @@ final class AppState {
         } else {
             print("[Credentials 凭据] Codex 未加载: error=\(codexError ?? "unknown")")
         }
-        if let c = claudeAccount {
-            print("[Credentials 凭据] Claude: source=\(c.source.rawValue) email=\(c.email ?? "—") plan=\(c.subscriptionType ?? "—") expiresAt=\(c.expiresAt.map { "\($0)" } ?? "—") expiredGuess=\(c.expiredGuess) hasAccessToken=\(c.accessToken != nil)")
-        } else {
-            print("[Credentials 凭据] Claude 未加载: error=\(claudeError ?? "unknown")")
-        }
         if let c = cursorAccount {
             print("[Credentials 凭据] Cursor: source=\(c.source.rawValue) email=\(c.email ?? "—") plan=\(c.planType ?? "—") expiredGuess=\(c.expiredGuess) hasAccessToken=\(c.accessToken != nil)")
         } else {
@@ -1322,13 +1276,6 @@ final class AppState {
             print("[Quota 额度] Codex: source=\(codexQuotaSource?.rawValue ?? "—") plan=\(q.planType ?? "—") \(format(q))")
         } else {
             print("[Quota 额度] Codex 拉取失败: error=\(codexQuotaError ?? "unknown")")
-        }
-        if let q = claudeQuota {
-            print("[Quota 额度] Claude: source=\(claudeQuotaSource?.rawValue ?? "—") \(format(q))")
-            if let opus = q.weeklyOpus { print("       └─ weeklyOpus=\(format(window: opus))") }
-            if let sonnet = q.weeklySonnet { print("       └─ weeklySonnet=\(format(window: sonnet))") }
-        } else {
-            print("[Quota 额度] Claude 拉取失败: error=\(claudeQuotaError ?? "unknown")")
         }
         if !SettingsStore.shared.showCursor {
             print("[Quota 额度] Cursor 未启用")

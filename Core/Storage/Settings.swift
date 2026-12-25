@@ -191,7 +191,8 @@ final class SettingsStore {
         LegacyMigration.runIfNeeded(defaults: defaults)
         // 账号
         showCodex = defaults.object(forKey: Keys.showCodex) as? Bool ?? true
-        showClaude = defaults.object(forKey: Keys.showClaude) as? Bool ?? true
+        // Claude Code 监测已停用；旧版本的显示设置不能重新启用它。
+        showClaude = false
         showCursor = defaults.object(forKey: Keys.showCursor) as? Bool ?? false
         showAntigravity = defaults.object(forKey: Keys.showAntigravity) as? Bool ?? false
         // 菜单栏

@@ -81,8 +81,8 @@ private struct WelcomeStep: View {
                 .kerning(-0.4)
 
             Text(tr(
-                "Track Codex, Claude Code, Cursor, and Antigravity quota right from your menu bar. We'll detect your accounts automatically.",
-                "在菜单栏即时查看 Codex、Claude Code、Cursor 和 Antigravity 的额度,我们将自动检测你的账号。"
+                "Track Codex, Cursor, and Antigravity quota right from your menu bar. We'll detect your accounts automatically.",
+                "在菜单栏即时查看 Codex、Cursor 和 Antigravity 的额度,我们将自动检测你的账号。"
             ))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -154,17 +154,6 @@ private struct DetectAccountsStep: View {
                     isDetected: appState.codexAccount != nil
                 )
                 DetectedAccountRow(
-                    title: "Claude Code",
-                    subtitle: "Anthropic",
-                    plan: appState.claudeAccount?.subscriptionType,
-                    email: appState.claudeAccount?.email,
-                    source: claudeSource,
-                    tint: .claudeAccent,
-                    logoName: "claude",
-                    fallback: "K",
-                    isDetected: appState.claudeAccount != nil
-                )
-                DetectedAccountRow(
                     title: "Cursor",
                     subtitle: "Billing cycle",
                     plan: appState.cursorAccount?.planType,
@@ -207,14 +196,6 @@ private struct DetectAccountsStep: View {
 
     private var codexSource: String {
         "~/.codex/auth.json"
-    }
-
-    private var claudeSource: String {
-        switch appState.claudeAccount?.source {
-        case .file: return "~/.claude/.credentials.json"
-        case .keychain: return "Keychain · claude-code"
-        case .none: return "—"
-        }
     }
 
     private var cursorSource: String {
@@ -342,14 +323,12 @@ private struct ConfigureStep: View {
             VStack(spacing: 14) {
                 ConfigureRow(title: "Show in menu bar",
                              chineseTitle: "菜单栏",
-                             subtitle: "Show Codex / Claude / Cursor / Antigravity percentage next to the menu bar icon.",
+                             subtitle: "Show Codex / Cursor / Antigravity percentage next to the menu bar icon.",
                              chineseSubtitle: "在菜单栏图标旁显示百分比。Cursor、Antigravity 需先在设置里打开账号。") {
                     // 四个开关一行放不下,排成 2×2。
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                         GridRow {
                             Toggle("Codex", isOn: Binding(get: { settings.menuBarShowCodex }, set: { settings.menuBarShowCodex = $0 }))
-                                .toggleStyle(.switch)
-                            Toggle("Claude", isOn: Binding(get: { settings.menuBarShowClaude }, set: { settings.menuBarShowClaude = $0 }))
                                 .toggleStyle(.switch)
                         }
                         GridRow {

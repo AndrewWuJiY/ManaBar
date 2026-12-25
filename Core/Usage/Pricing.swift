@@ -79,6 +79,10 @@ enum Pricing {
         "gpt-6.2-astra-codex": .init(input: 8,    output: 40,  cacheRead: 0.40,  cacheCreation: 10.00),
         "gpt-6.2-sol":         .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
         "gpt-6.2-sol-codex":   .init(input: 2,    output: 10,  cacheRead: 0.10,  cacheCreation: 2.50),
+        // GPT-6.3 Astra（2026-12）：价位与 6.2 Astra 持平，$8 in / $0.40 cache read / $40 out（Standard 短上下文 ≤272k 单档）。
+        // cache write 官方未单列，按 1.25x 输入价（$10）与 6.2 保持一致。
+        "gpt-6.3-astra":       .init(input: 8,    output: 40,  cacheRead: 0.40,  cacheCreation: 10.00),
+        "gpt-6.3-astra-codex": .init(input: 8,    output: 40,  cacheRead: 0.40,  cacheCreation: 10.00),
         "codex-mini-latest":   .init(input: 1.50, output: 6,   cacheRead: 0.375, cacheCreation: 0),
         // codex-auto-review:Codex 自动审批的安全检查。OpenAI 说明它免费、不占套餐额度,
         // 登记为 0 价:显示 $0.00 而不是「未定价」,token 仍照常记录。

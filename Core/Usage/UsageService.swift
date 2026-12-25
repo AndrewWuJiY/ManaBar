@@ -9,6 +9,8 @@ final class UsageService {
     private(set) var lastError: String?
 
     private weak var appState: AppState?
+    // 保留旧汇总，不扫描、不展示，也不计入其他服务的合计。
+    private var archivedClaudeBuckets: [UsageBucket] = []
 
     /// 价格表变化后置位：下一次扫描先清空内存聚合再全量重扫（指纹不一致时 ScanCache 会返回空 watermark），
     /// 否则旧价算出的桶会和重扫结果叠加。
@@ -21,7 +23,8 @@ final class UsageService {
         // 启动同步：先把 rollup 灌进内存（即使价格表指纹变了也先展示上一份数据，并保留 Cursor 桶，
         // 等后台全量重扫完成后再原子替换，避免重扫期间 Popover / 概览闪 0）。
         let payload = UsageRollupCache.load()
-        aggregator.load(from: payload.buckets)
+        archivedClaudeBuckets = payload.buckets.filter { $0.app == .claude }
+        aggregator.load(from: payload.buckets.filter { $0.app != .claude })
         if !payload.buckets.isEmpty && payload.pricingFingerprint != Pricing.fingerprint {
             resetAggregatorOnNextScan = true
         }
@@ -45,10 +48,6 @@ final class UsageService {
         }.value
         let isFullRescan = forceFullScan || prev.pricingFingerprint != pricingFingerprint
 
-        let prevSeen = prev.claudeSeenMessageIds
-        async let claudeTask = Task.detached(priority: .utility) {
-            ClaudeJSONLScanner.scan(previous: prev.claude, seenMessageIds: prevSeen)
-        }.value
         let prevCodexSessions = prev.codexIngestedSessionIds
         async let codexTask = Task.detached(priority: .utility) {
             CodexJSONLScanner.scan(previous: prev.codex, ingestedSessionIds: prevCodexSessions)
@@ -59,7 +58,6 @@ final class UsageService {
             scanAntigravity ? AntigravityUsageScanner.scan() : nil
         }.value
 
-        let claude = await claudeTask
         let codex = await codexTask
         let antigravity = await antigravityTask
 
@@ -68,7 +66,6 @@ final class UsageService {
             // Cursor 的花费来自接口、不随价格表变，清空会丢掉接口拉不回的更早账期，所以保留。
             aggregator.load(from: aggregator.snapshot(app: .cursor))
         }
-        aggregator.ingest(claude.entries)
         aggregator.ingest(codex.entries)
         // Antigravity 每次全量重扫:按扫到的日期整天替换,不和上一轮叠加。
         if let antigravity {
@@ -77,12 +74,12 @@ final class UsageService {
         }
 
         // 持久化
-        let buckets = aggregator.snapshot()
+        let buckets = aggregator.snapshot() + archivedClaudeBuckets
         let newScanState = ScanState(
             pricingFingerprint: pricingFingerprint,
-            claude: claude.newState,
+            claude: prev.claude,
             codex: codex.newState,
-            claudeSeenMessageIds: claude.newSeenIds,
+            claudeSeenMessageIds: prev.claudeSeenMessageIds,
             codexIngestedSessionIds: codex.ingestedSessionIds
         )
         let rollup = UsageRollupPayload(
@@ -109,7 +106,7 @@ final class UsageService {
 
         let elapsed = String(format: "%.2fs", Date().timeIntervalSince(started))
         let antigravitySummary = antigravity.map { "conversations=\($0.conversations) generations=\($0.generations)" } ?? "off"
-        print("[UsageScan 用量扫描] claude files=\(claude.filesScanned) lines=\(claude.linesParsed) new=\(claude.entries.count); codex files=\(codex.filesScanned) lines=\(codex.linesParsed) new=\(codex.entries.count) zst=\(codex.zstDecoded); antigravity \(antigravitySummary); elapsed=\(elapsed)")
+        print("[UsageScan 用量扫描] codex files=\(codex.filesScanned) lines=\(codex.linesParsed) new=\(codex.entries.count) zst=\(codex.zstDecoded); antigravity \(antigravitySummary); elapsed=\(elapsed)")
 
         if rescanPending {
             rescanPending = false
@@ -124,7 +121,7 @@ final class UsageService {
         aggregator.replace(app: .cursor, days: days, with: entries)
         let rollup = UsageRollupPayload(
             pricingFingerprint: Pricing.fingerprint,
-            buckets: aggregator.snapshot(),
+            buckets: aggregator.snapshot() + archivedClaudeBuckets,
             updatedAt: Date()
         )
         await Task.detached(priority: .utility) {
@@ -149,6 +146,6 @@ final class UsageService {
     private func publishTotals() {
         guard let appState else { return }
         appState.codexTodayCost = aggregator.todayCost(for: .codex)
-        appState.claudeTodayCost = aggregator.todayCost(for: .claude)
+        appState.claudeTodayCost = nil
     }
 }
